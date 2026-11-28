@@ -35,17 +35,19 @@ pub mod state;
 pub mod work;
 
 use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Path, Request, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Request, State};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use skwad_app_core::api::{self, Ctx, Session};
+use skwad_app_core::throttle::{AttemptLimiter, Policy};
 use skwad_app_core::{AppPaths, AppSettings, AppState, ProgressSink, WorkerPool};
 use skwad_database::{Database, PgConfig};
 use tower_http::cors::{AllowOrigin, CorsLayer};
@@ -138,11 +140,20 @@ pub fn boot_with(config: ServerConfig, paths: AppPaths, db: Database) -> anyhow:
     core.set_enforce_password_change(true);
     api::catalogue::ensure_local_auth(&core);
 
-    if config.media_roots.is_empty() {
-        tracing::warn!(
-            "no SKWAD_SERVER_MEDIA_ROOTS configured: every signed-in user can browse, index and \
-             read from any folder this machine can read. Set it to the folders shoots live under."
-        );
+    match config.read_reach() {
+        config::Reach::Within(_) => {}
+        config::Reach::Anywhere => tracing::warn!(
+            "no SKWAD_SERVER_MEDIA_ROOTS configured: signed-in users can browse, index, read from and \
+             export to any folder this machine can reach. That is allowed because this server only \
+             listens on this machine ({}).",
+            config.bind
+        ),
+        config::Reach::Nowhere => tracing::error!(
+            "no SKWAD_SERVER_MEDIA_ROOTS configured and this server listens on the network ({}): the \
+             folder browser and every command that takes a folder are refused until it is set to the \
+             folders shoots live under.",
+            config.bind
+        ),
     }
 
     let auth_dir = core.paths.root.join("auth");
@@ -160,6 +171,7 @@ pub fn boot_with(config: ServerConfig, paths: AppPaths, db: Database) -> anyhow:
             core,
             config,
             sessions,
+            sign_in_by_address: AttemptLimiter::new(SIGN_IN_BY_ADDRESS),
             sink,
             events,
             auth_dir,
@@ -176,8 +188,44 @@ pub fn boot_with(config: ServerConfig, paths: AppPaths, db: Database) -> anyhow:
 async fn attach_session(State(state): State<Arc<ServerState>>, mut request: Request, next: Next) -> Response {
     let session: Option<SessionRecord> = auth::presented_token(&request).and_then(|token| state.sessions.resolve(&token));
     request.extensions_mut().insert(session);
+    let peer = Peer(
+        request
+            .extensions()
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|info| info.0.ip().to_canonical()),
+    );
+    request.extensions_mut().insert(peer);
     next.run(request).await
 }
+
+/// The network address a request came from. `None` when the server was not
+/// told, which is the case for a request a test hands straight to the router.
+#[derive(Debug, Clone, Copy)]
+pub struct Peer(pub Option<IpAddr>);
+
+impl Peer {
+    /// The key failed sign-ins from this caller are counted under, if they
+    /// are counted at all. This machine itself is not: a reverse proxy on the
+    /// same box makes every caller look like loopback, and one person's
+    /// typos would lock everybody out.
+    fn limited_address(&self) -> Option<String> {
+        self.0
+            .filter(|address| !address.is_loopback())
+            .map(|address| address.to_string())
+    }
+}
+
+/// How many wrong passwords one network address may send, whichever accounts
+/// they were for: 30 in 10 minutes, then 5 minutes locked, doubling to an
+/// hour. Looser than the per-account limit because a whole office can sit
+/// behind one address.
+pub const SIGN_IN_BY_ADDRESS: Policy = Policy {
+    max_failures: 30,
+    window: Duration::from_secs(10 * 60),
+    lockout: Duration::from_secs(5 * 60),
+    max_lockout: Duration::from_secs(60 * 60),
+    max_keys: 20_000,
+};
 
 /// Rejects requests without a live session.
 async fn require_session(request: Request, next: Next) -> Response {
@@ -243,6 +291,7 @@ fn ctx_for(state: &ServerState, session: Option<&SessionRecord>, email_hint: Opt
 async fn invoke(
     State(state): State<Arc<ServerState>>,
     Extension(session): Extension<Option<SessionRecord>>,
+    Extension(peer): Extension<Peer>,
     Path(command): Path<String>,
     body: Bytes,
 ) -> ApiResult<Response> {
@@ -260,16 +309,38 @@ async fn invoke(
     }
 
     // The folder browser only offers what is inside the media roots; this is
-    // what makes that true for a caller who skips the browser.
-    if confine::CONFINED.iter().any(|(name, _)| *name == command) {
-        let roots = state.config.media_roots.clone();
+    // what makes that true for a caller who skips the browser, and for the
+    // places a command writes to as well.
+    if confine::applies(&command) {
+        let read = state.config.read_reach();
+        let write = state.config.write_reach();
         let library = state.core.paths.root.clone();
         let name = command.clone();
         args = blocking(move || {
-            confine::confine_arguments(&name, &mut args, &roots, &library)?;
+            confine::confine_arguments(&name, &mut args, &read, &write, &library)?;
             Ok(args)
         })
         .await?;
+    }
+
+    // Wrong passwords are counted per account by the core. This second count
+    // is per network address, for one address trying a few passwords against
+    // many accounts.
+    let guessing_from = match command.as_str() {
+        "sign_in_skwad" | "change_initial_password" => peer.limited_address(),
+        _ => None,
+    };
+    if let Some(address) = &guessing_from {
+        if let Err(wait) = state.sign_in_by_address.check(address) {
+            let minutes = wait.as_secs().div_ceil(60).max(1);
+            return Err(ApiError::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                format!(
+                    "too many failed sign-in attempts from this network address; try again in {minutes} minute{}",
+                    if minutes == 1 { "" } else { "s" }
+                ),
+            ));
+        }
     }
 
     // A sign-in has no session yet; its identity store is bound to the
@@ -305,7 +376,15 @@ async fn invoke(
 
     let name = command.clone();
     let dispatch_ctx = ctx.clone();
-    let result = blocking(move || Ok(api::dispatch(&dispatch_ctx, &name, args)?)).await?;
+    let outcome = blocking(move || Ok(api::dispatch(&dispatch_ctx, &name, args)?)).await;
+    if let (Some(address), Err(error)) = (&guessing_from, &outcome) {
+        // Not cleared by a later success: somebody with one real account
+        // could otherwise sign in between guesses to wipe the count.
+        if error.message == api::catalogue::BAD_CREDENTIALS {
+            state.sign_in_by_address.record_failure(address);
+        }
+    }
+    let result = outcome?;
 
     // Session lifecycle rides on the commands that already exist, so the
     // frontend's sign-in flow does not change.
@@ -486,7 +565,7 @@ pub async fn serve(state: Arc<ServerState>, on_listening: impl FnOnce() + Send +
         Some(config) => {
             axum_server::bind_rustls(bind, config)
                 .handle(handle)
-                .serve(app.into_make_service())
+                .serve(app.into_make_service_with_connect_info::<SocketAddr>())
                 .await?
         }
         None => {
@@ -496,7 +575,10 @@ pub async fn serve(state: Arc<ServerState>, on_listening: impl FnOnce() + Send +
                      SKWAD_SERVER_TLS_CERT and SKWAD_SERVER_TLS_KEY for anything beyond this machine."
                 );
             }
-            axum_server::bind(bind).handle(handle).serve(app.into_make_service()).await?
+            axum_server::bind(bind)
+                .handle(handle)
+                .serve(app.into_make_service_with_connect_info::<SocketAddr>())
+                .await?
         }
     }
     Ok(())
@@ -543,6 +625,7 @@ pub fn cli_overrides(args: &[String]) -> Result<HashMap<String, String>, String>
             "--cache" => "SKWAD_SERVER_CACHE",
             "--database-url" => "SKWAD_DATABASE_URL",
             "--media-roots" => "SKWAD_SERVER_MEDIA_ROOTS",
+            "--output-roots" => "SKWAD_SERVER_OUTPUT_ROOTS",
             "--tls-cert" => "SKWAD_SERVER_TLS_CERT",
             "--tls-key" => "SKWAD_SERVER_TLS_KEY",
             "--allowed-origins" => "SKWAD_SERVER_ALLOWED_ORIGINS",

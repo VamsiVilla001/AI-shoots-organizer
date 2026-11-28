@@ -31,10 +31,14 @@ pub struct ServerConfig {
     /// `postgres://…`. `None` resolves `database.json` in the library root
     /// the way the desktop does.
     pub database_url: Option<String>,
-    /// Optional: directories a shoot source may live under. When set, the
-    /// folder browser is confined to these; when empty, a signed-in client
-    /// may browse every drive and share this machine can read.
+    /// Directories a shoot source may live under. The folder browser and
+    /// every command that reads a path a client names are confined to these.
+    /// Empty means anywhere on a server bound to loopback and nowhere on one
+    /// that listens on the network: see [`ServerConfig::read_reach`].
     pub media_roots: Vec<PathBuf>,
+    /// Directories exports and published catalogues may be written under.
+    /// Empty falls back to the media roots: see [`ServerConfig::write_reach`].
+    pub output_roots: Vec<PathBuf>,
     /// PEM certificate and key. Both or neither.
     pub tls_cert: Option<PathBuf>,
     pub tls_key: Option<PathBuf>,
@@ -63,6 +67,7 @@ impl Default for ServerConfig {
             cache_root: None,
             database_url: None,
             media_roots: Vec::new(),
+            output_roots: Vec::new(),
             tls_cert: None,
             tls_key: None,
             allowed_origins: Vec::new(),
@@ -131,6 +136,7 @@ pub const KEYS: &[&str] = &[
     "SKWAD_SERVER_CACHE",
     "SKWAD_DATABASE_URL",
     "SKWAD_SERVER_MEDIA_ROOTS",
+    "SKWAD_SERVER_OUTPUT_ROOTS",
     "SKWAD_SERVER_TLS_CERT",
     "SKWAD_SERVER_TLS_KEY",
     "SKWAD_SERVER_ALLOWED_ORIGINS",
@@ -193,6 +199,10 @@ impl ServerConfig {
         config.database_url = sources.get("SKWAD_DATABASE_URL");
         config.media_roots = sources
             .get("SKWAD_SERVER_MEDIA_ROOTS")
+            .map(|raw| parse_path_list(&raw))
+            .unwrap_or_default();
+        config.output_roots = sources
+            .get("SKWAD_SERVER_OUTPUT_ROOTS")
             .map(|raw| parse_path_list(&raw))
             .unwrap_or_default();
         config.tls_cert = sources.get("SKWAD_SERVER_TLS_CERT").map(PathBuf::from);
@@ -271,6 +281,16 @@ impl ServerConfig {
                     .join(";")
             }),
         );
+        line(
+            "SKWAD_SERVER_OUTPUT_ROOTS",
+            (!self.output_roots.is_empty()).then(|| {
+                self.output_roots
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(";")
+            }),
+        );
         line("SKWAD_SERVER_TLS_CERT", self.tls_cert.as_ref().map(|p| p.display().to_string()));
         line("SKWAD_SERVER_TLS_KEY", self.tls_key.as_ref().map(|p| p.display().to_string()));
         line(
@@ -289,6 +309,70 @@ impl ServerConfig {
     }
 }
 
+/// Where a path named by a caller may point.
+///
+/// One rule for the folder browser and for the commands that take a path, so
+/// what the browser will not show a command will not open either.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reach {
+    /// Anywhere this machine can reach. Only for a server that listens on
+    /// this machine alone (the one behind the desktop app), where the caller
+    /// already has the machine.
+    Anywhere,
+    /// Inside these folders only.
+    Within(Vec<PathBuf>),
+    /// Nowhere: the server listens on the network and nobody has said which
+    /// folders it may open.
+    Nowhere,
+}
+
+impl Reach {
+    /// A file or folder to read. It has to exist.
+    pub fn resolve(&self, requested: &Path) -> Result<PathBuf, JailError> {
+        match self {
+            Reach::Anywhere => std::fs::canonicalize(requested)
+                .map(without_verbatim_prefix)
+                .map_err(|_| JailError::Unreadable(requested.display().to_string())),
+            Reach::Within(roots) => resolve_within_roots(requested, roots),
+            Reach::Nowhere => Err(JailError::NoRoots),
+        }
+    }
+
+    /// Somewhere to write. It may not exist yet.
+    pub fn resolve_new(&self, requested: &Path) -> Result<PathBuf, JailError> {
+        match self {
+            Reach::Anywhere => Ok(requested.to_path_buf()),
+            Reach::Within(roots) => resolve_new_within_roots(requested, roots),
+            Reach::Nowhere => Err(JailError::NoRoots),
+        }
+    }
+}
+
+impl ServerConfig {
+    /// Where shoots, reference photos and the like may be read from: the
+    /// media roots. With none configured, anywhere for a server on loopback
+    /// and nowhere for one that listens on the network.
+    pub fn read_reach(&self) -> Reach {
+        if !self.media_roots.is_empty() {
+            Reach::Within(self.media_roots.clone())
+        } else if self.bind.ip().is_loopback() {
+            Reach::Anywhere
+        } else {
+            Reach::Nowhere
+        }
+    }
+
+    /// Where exports and published catalogues may be written: the output
+    /// roots, or the media roots when there are none.
+    pub fn write_reach(&self) -> Reach {
+        if !self.output_roots.is_empty() {
+            Reach::Within(self.output_roots.clone())
+        } else {
+            self.read_reach()
+        }
+    }
+}
+
 /// Why a path was refused by the jail.
 #[derive(Debug)]
 pub enum JailError {
@@ -300,9 +384,13 @@ pub enum JailError {
 impl std::fmt::Display for JailError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            JailError::NoRoots => write!(f, "no media roots are configured; set SKWAD_SERVER_MEDIA_ROOTS"),
+            JailError::NoRoots => write!(
+                f,
+                "this server has no media roots, so it will not open folders for clients; \
+                 whoever runs it must set SKWAD_SERVER_MEDIA_ROOTS"
+            ),
             JailError::Unreadable(p) => write!(f, "{p} cannot be read"),
-            JailError::Outside(p) => write!(f, "{p} is outside the folders this server may browse"),
+            JailError::Outside(p) => write!(f, "{p} is outside the folders this server may use"),
         }
     }
 }
@@ -324,6 +412,48 @@ pub fn resolve_within_roots(requested: &Path, roots: &[PathBuf]) -> Result<PathB
         }
     }
     Err(JailError::Outside(requested.display().to_string()))
+}
+
+/// [`resolve_within_roots`] for somewhere to write, which may not exist yet.
+///
+/// The nearest ancestor that does exist is canonicalised and must sit inside
+/// a root; the part still to be created is kept as written. That part may
+/// not contain `..`, and a name that is a dangling link counts as existing,
+/// so neither can carry the write out of the root.
+pub fn resolve_new_within_roots(requested: &Path, roots: &[PathBuf]) -> Result<PathBuf, JailError> {
+    if roots.is_empty() {
+        return Err(JailError::NoRoots);
+    }
+    let shown = || requested.display().to_string();
+    if !requested.is_absolute() {
+        return Err(JailError::Outside(shown()));
+    }
+    let mut existing = requested;
+    let mut to_create = Vec::new();
+    while std::fs::symlink_metadata(existing).is_err() {
+        // `file_name` is `None` for a path ending in `..`, and `parent` runs
+        // out at a drive that is not there.
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                to_create.push(name);
+                existing = parent;
+            }
+            _ => return Err(JailError::Outside(shown())),
+        }
+    }
+    let canonical = std::fs::canonicalize(existing).map_err(|_| JailError::Unreadable(shown()))?;
+    let inside = roots
+        .iter()
+        .filter_map(|root| std::fs::canonicalize(root).ok())
+        .any(|root| canonical.starts_with(&root));
+    if !inside {
+        return Err(JailError::Outside(shown()));
+    }
+    let mut resolved = canonical;
+    for name in to_create.into_iter().rev() {
+        resolved.push(name);
+    }
+    Ok(without_verbatim_prefix(resolved))
 }
 
 /// `canonicalize` on Windows answers with an extended-length path
@@ -391,10 +521,131 @@ mod tests {
         assert!(matches!(resolve_within_roots(inside.path(), &[]), Err(JailError::NoRoots)));
     }
 
+    fn network_bind() -> SocketAddr {
+        "0.0.0.0:8420".parse().unwrap()
+    }
+
+    #[test]
+    fn without_media_roots_a_network_server_reaches_nowhere_and_a_loopback_one_anywhere() {
+        let loopback = ServerConfig::default();
+        assert!(loopback.bind.ip().is_loopback());
+        assert_eq!(loopback.read_reach(), Reach::Anywhere);
+        assert_eq!(loopback.write_reach(), Reach::Anywhere);
+
+        let network = ServerConfig {
+            bind: network_bind(),
+            ..Default::default()
+        };
+        assert_eq!(network.read_reach(), Reach::Nowhere);
+        assert_eq!(network.write_reach(), Reach::Nowhere);
+        let here = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            network.read_reach().resolve(here.path()),
+            Err(JailError::NoRoots)
+        ));
+        assert!(matches!(
+            network.write_reach().resolve_new(&here.path().join("out")),
+            Err(JailError::NoRoots)
+        ));
+    }
+
+    #[test]
+    fn media_roots_confine_reads_and_output_roots_confine_writes() {
+        let media = tempfile::tempdir().unwrap();
+        let output = tempfile::tempdir().unwrap();
+        for bind in [ServerConfig::default().bind, network_bind()] {
+            let only_media = ServerConfig {
+                bind,
+                media_roots: vec![media.path().to_path_buf()],
+                ..Default::default()
+            };
+            assert_eq!(only_media.read_reach(), Reach::Within(vec![media.path().to_path_buf()]));
+            // No output roots: writes fall back to the media roots.
+            assert_eq!(only_media.write_reach(), only_media.read_reach());
+
+            let both = ServerConfig {
+                output_roots: vec![output.path().to_path_buf()],
+                ..only_media.clone()
+            };
+            assert!(both.write_reach().resolve_new(&output.path().join("sorted")).is_ok());
+            assert!(matches!(
+                both.write_reach().resolve_new(&media.path().join("sorted")),
+                Err(JailError::Outside(_))
+            ));
+            assert!(both.read_reach().resolve(media.path()).is_ok());
+            assert!(matches!(
+                both.read_reach().resolve(output.path()),
+                Err(JailError::Outside(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn a_folder_to_be_created_is_accepted_inside_a_root_and_nowhere_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("out");
+        let other = dir.path().join("other");
+        std::fs::create_dir_all(root.join("exists")).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let roots = vec![root.clone()];
+
+        // Not there yet, one level and several levels deep.
+        let new = resolve_new_within_roots(&root.join("exists").join("day-1").join("Jonathan"), &roots).unwrap();
+        assert!(
+            new.ends_with(std::path::Path::new("exists").join("day-1").join("Jonathan")),
+            "{new:?}"
+        );
+        assert!(!new.to_string_lossy().starts_with(r"\\?\"), "{new:?}");
+        assert!(resolve_new_within_roots(&root.join("exists"), &roots).is_ok());
+
+        // Outside, whether it exists or not.
+        for refused in [
+            other.clone(),
+            other.join("new"),
+            dir.path().join("nowhere").join("deep"),
+        ] {
+            assert!(
+                matches!(resolve_new_within_roots(&refused, &roots), Err(JailError::Outside(_))),
+                "{refused:?}"
+            );
+        }
+        // Out through `..`, from a folder that exists and from one that does not.
+        for climbing in [
+            root.join("exists").join("..").join("..").join("other").join("new"),
+            root.join("not-yet").join("..").join("..").join("other").join("new"),
+            root.join("not-yet").join("..").join(".."),
+        ] {
+            assert!(resolve_new_within_roots(&climbing, &roots).is_err(), "{climbing:?}");
+        }
+        // A relative path means nothing to a server.
+        assert!(matches!(
+            resolve_new_within_roots(std::path::Path::new("sorted"), &roots),
+            Err(JailError::Outside(_))
+        ));
+        assert!(matches!(resolve_new_within_roots(&root, &[]), Err(JailError::NoRoots)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_out_of_the_root_does_not_carry_a_write_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("out");
+        let other = dir.path().join("other");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::os::unix::fs::symlink(&other, root.join("link")).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("gone"), root.join("dangling")).unwrap();
+        let roots = vec![root.clone()];
+        assert!(resolve_new_within_roots(&root.join("link").join("new"), &roots).is_err());
+        assert!(resolve_new_within_roots(&root.join("dangling").join("new"), &roots).is_err());
+        assert!(resolve_new_within_roots(&root.join("dangling"), &roots).is_err());
+    }
+
     #[test]
     fn a_rendered_file_reads_back() {
         let config = ServerConfig {
             media_roots: vec![PathBuf::from("D:\\shoots")],
+            output_roots: vec![PathBuf::from("D:\\sorted")],
             tls_cert: Some(PathBuf::from("C:\\certs\\s.pem")),
             tls_key: Some(PathBuf::from("C:\\certs\\k.pem")),
             ..Default::default()
@@ -402,6 +653,7 @@ mod tests {
         let parsed = parse_env_file(&config.render_env_file());
         assert_eq!(parsed["SKWAD_SERVER_BIND"], "127.0.0.1:8420");
         assert_eq!(parsed["SKWAD_SERVER_MEDIA_ROOTS"], "D:\\shoots");
+        assert_eq!(parsed["SKWAD_SERVER_OUTPUT_ROOTS"], "D:\\sorted");
         assert_eq!(parsed["SKWAD_SERVER_TLS_CERT"], "C:\\certs\\s.pem");
         assert!(!parsed.contains_key("SKWAD_SERVER_WEB_DIR"));
     }

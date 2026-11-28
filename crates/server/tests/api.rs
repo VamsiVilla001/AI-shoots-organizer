@@ -54,13 +54,19 @@ impl Harness {
 }
 
 fn harness() -> Harness {
+    harness_with(|_, _| {})
+}
+
+/// [`harness`] with the configuration adjusted first. The second argument is
+/// the temporary folder that is the server's one media root.
+fn harness_with(configure: impl FnOnce(&mut ServerConfig, &std::path::Path) + Send + 'static) -> Harness {
     // The database client is synchronous and drives its own runtime, which
     // cannot be started from inside the test's async runtime — so the boot
     // happens on a plain thread, exactly as `main` does it.
-    std::thread::spawn(|| {
+    std::thread::spawn(move || {
         let dir = tempfile::tempdir().unwrap();
         let library = dir.path().join("library");
-        let config = ServerConfig {
+        let mut config = ServerConfig {
             library_root: library.clone(),
             machine_settings_file: Some(dir.path().join("machine").join("machine-settings.json")),
             media_roots: vec![dir.path().to_path_buf()],
@@ -69,6 +75,7 @@ fn harness() -> Harness {
             local_analysis: false,
             ..Default::default()
         };
+        configure(&mut config, dir.path());
         let paths = AppPaths::create(&library).unwrap();
         let db = Database::open_test().unwrap();
         let (state, workers) = skwad_server::boot_with(config, paths, db).unwrap();
@@ -935,4 +942,205 @@ async fn a_shoot_cannot_be_made_from_a_folder_outside_the_media_roots() {
     let shoot = body_json(made).await;
     let recorded = shoot["sourcePath"].as_str().unwrap();
     assert!(recorded.ends_with("day-1") && !recorded.contains(".."), "{recorded}");
+}
+
+// --- what the first round of fixes left open -------------------------------------
+
+fn get(uri: &str, token: &str) -> Request<Body> {
+    Request::builder()
+        .uri(uri)
+        .header("x-skwad-api", "1")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .body(Body::empty())
+        .unwrap()
+}
+
+/// Export options as the client sends them; only the destination matters here.
+fn export_options() -> serde_json::Value {
+    serde_json::json!({
+        "mode": "groups", "groupIds": null, "splitPhotosVideos": true, "includeUnidentified": true,
+        "personIds": null, "preserveMetadata": true, "existing": "skip", "includeMultiPlayer": false,
+        "includeGroupSize": false, "writeManifest": true
+    })
+}
+
+/// What the real listener attaches to every request: where it came from.
+fn from_address(mut request: Request<Body>, address: &str) -> Request<Body> {
+    let peer = std::net::SocketAddr::new(address.parse().unwrap(), 40_000);
+    request.extensions_mut().insert(axum::extract::ConnectInfo(peer));
+    request
+}
+
+/// A server that listens on the network and was never told which folders it
+/// may open does not open any. On loopback the same configuration stays open,
+/// which is what `sign_in_hands_out_a_session…` and the rest already run on.
+#[tokio::test]
+async fn a_network_server_without_media_roots_opens_no_folder_for_anyone() {
+    let h = harness_with(|config, _| {
+        config.bind = "0.0.0.0:8420".parse().unwrap();
+        config.media_roots.clear();
+    });
+    add_user(&h, "editor@example.com", "correct horse battery", skwad_app_core::api::UserRole::Member);
+    let token = token_for(&h, "editor@example.com", "correct horse battery").await;
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().to_string_lossy().into_owned();
+
+    let roots = h.app.clone().oneshot(get("/api/fs/roots", &token)).await.unwrap();
+    assert_eq!(roots.status(), StatusCode::BAD_REQUEST);
+    let message = body_json(roots).await["message"].as_str().unwrap().to_string();
+    assert!(message.contains("SKWAD_SERVER_MEDIA_ROOTS"), "{message}");
+
+    let query = format!("/api/fs/list?path={}", path.replace('\\', "%5C").replace(':', "%3A").replace(' ', "%20"));
+    let list = h.app.clone().oneshot(get(&query, &token)).await.unwrap();
+    assert_eq!(list.status(), StatusCode::BAD_REQUEST);
+
+    let shoot = h
+        .app
+        .clone()
+        .oneshot(invoke(
+            "create_shoot",
+            serde_json::json!({ "name": "Day 1", "sourcePath": path }),
+            Some(&token),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(shoot.status(), StatusCode::BAD_REQUEST);
+    assert!(body_json(shoot).await["message"].as_str().unwrap().contains("SKWAD_SERVER_MEDIA_ROOTS"));
+
+    let export = h
+        .app
+        .clone()
+        .oneshot(invoke(
+            "start_export",
+            serde_json::json!({ "shootId": 1, "destination": path, "options": export_options() }),
+            Some(&token),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(export.status(), StatusCode::BAD_REQUEST);
+
+    let shoots = h
+        .app
+        .clone()
+        .oneshot(invoke("list_shoots", serde_json::Value::Null, Some(&token)))
+        .await
+        .unwrap();
+    assert_eq!(body_json(shoots).await, serde_json::json!([]));
+}
+
+/// An export is a write. It goes inside the output roots or it does not go.
+#[tokio::test]
+async fn an_export_cannot_be_written_outside_the_output_roots() {
+    let h = harness_with(|config, dir| {
+        std::fs::create_dir_all(dir.join("sorted")).unwrap();
+        config.output_roots = vec![dir.join("sorted")];
+    });
+    add_user(&h, "editor@example.com", "correct horse battery", skwad_app_core::api::UserRole::Member);
+    let token = token_for(&h, "editor@example.com", "correct horse battery").await;
+
+    let source = h.media_root().join("shoots").join("day-1");
+    std::fs::create_dir_all(&source).unwrap();
+    let made = h
+        .app
+        .clone()
+        .oneshot(invoke(
+            "create_shoot",
+            serde_json::json!({ "name": "Day 1", "sourcePath": source.to_string_lossy() }),
+            Some(&token),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(made.status(), StatusCode::OK);
+    let shoot_id = body_json(made).await["id"].as_i64().unwrap();
+
+    let elsewhere = tempfile::tempdir().unwrap();
+    let export = |command: &str, destination: &std::path::Path| {
+        invoke(
+            command,
+            serde_json::json!({ "shootId": shoot_id, "destination": destination.to_string_lossy(), "options": export_options() }),
+            Some(&token),
+        )
+    };
+
+    let sorted = h.media_root().join("sorted");
+    let refused = [
+        elsewhere.path().join("exported"),
+        elsewhere.path().to_path_buf(),
+        // A media root is somewhere to read from, not to write to, once output roots exist.
+        h.media_root().join("shoots").join("exported"),
+        sorted.join("..").join("library").join("auth"),
+        sorted.join("not-yet").join("..").join("..").join("library"),
+    ];
+    for destination in &refused {
+        for command in ["preview_export", "start_export"] {
+            let response = h.app.clone().oneshot(export(command, destination)).await.unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{command} to {destination:?}");
+        }
+    }
+    assert!(!elsewhere.path().join("exported").exists(), "a refused export wrote something");
+    assert!(std::fs::read_dir(elsewhere.path()).unwrap().next().is_none());
+
+    // Inside the output root, to a folder that does not exist yet, the check lets it through.
+    let allowed = h
+        .app
+        .clone()
+        .oneshot(export("preview_export", &sorted.join("day-1").join("by-player")))
+        .await
+        .unwrap();
+    assert_ne!(allowed.status(), StatusCode::FORBIDDEN);
+    assert_eq!(allowed.status(), StatusCode::OK, "{}", body_json(allowed).await);
+}
+
+/// The per-account limit stops many guesses at one account. This stops a few
+/// guesses at each of many accounts from one place.
+#[tokio::test]
+async fn one_address_guessing_at_many_accounts_is_cut_off() {
+    let h = harness();
+    add_user(&h, "editor@example.com", "correct horse battery", skwad_app_core::api::UserRole::Member);
+    let guess = |n: u32, address: &str| {
+        from_address(
+            invoke(
+                "sign_in_skwad",
+                serde_json::json!({ "email": format!("person-{n}@example.com"), "password": "Winter2026!" }),
+                None,
+            ),
+            address,
+        )
+    };
+    let real = |address: &str| {
+        from_address(
+            invoke(
+                "sign_in_skwad",
+                serde_json::json!({ "email": "editor@example.com", "password": "correct horse battery" }),
+                None,
+            ),
+            address,
+        )
+    };
+
+    let limit = skwad_server::SIGN_IN_BY_ADDRESS.max_failures;
+    for n in 0..limit {
+        // A different account every time, so no account's own limit is reached.
+        let wrong = h.app.clone().oneshot(guess(n, "203.0.113.7")).await.unwrap();
+        assert_eq!(wrong.status(), StatusCode::BAD_REQUEST, "guess {n}");
+    }
+    let cut_off = h.app.clone().oneshot(guess(limit, "203.0.113.7")).await.unwrap();
+    assert_eq!(cut_off.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(body_json(cut_off).await["message"].as_str().unwrap().contains("network address"));
+
+    // The address is locked, not the accounts: a real sign-in from there waits too…
+    assert_eq!(h.app.clone().oneshot(real("203.0.113.7")).await.unwrap().status(), StatusCode::TOO_MANY_REQUESTS);
+    // …in either spelling of the same address…
+    assert_eq!(
+        h.app.clone().oneshot(real("::ffff:203.0.113.7")).await.unwrap().status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    // …while the same person signs in from anywhere else.
+    assert_eq!(h.app.clone().oneshot(real("203.0.113.8")).await.unwrap().status(), StatusCode::OK);
+
+    // This machine itself is never limited by address.
+    for n in 0..limit + 5 {
+        let local = h.app.clone().oneshot(guess(1000 + n, "127.0.0.1")).await.unwrap();
+        assert_eq!(local.status(), StatusCode::BAD_REQUEST, "local guess {n}");
+    }
 }

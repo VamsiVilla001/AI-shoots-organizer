@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
+use skwad_app_core::throttle::AttemptLimiter;
 use skwad_app_core::{AppState, ProgressSink};
 use tokio::sync::broadcast;
 
@@ -15,6 +16,8 @@ pub struct ServerState {
     pub core: Arc<AppState>,
     pub config: ServerConfig,
     pub sessions: SessionStore,
+    /// Wrong sign-in passwords per network address; see `SIGN_IN_BY_ADDRESS`.
+    pub sign_in_by_address: AttemptLimiter,
     /// The sink the core pushes into, shared with the workers.
     pub sink: Arc<dyn ProgressSink>,
     pub events: broadcast::Sender<ServerEvent>,

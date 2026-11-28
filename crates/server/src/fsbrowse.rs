@@ -1,13 +1,20 @@
 //! `/api/fs/*` — the client's replacement for a native folder picker.
 //!
 //! A shoot's source path has to be meaningful to the *scanner*, which runs on
-//! this machine, so the picker browses this machine's folders — its drives
-//! and any share it can reach, the way a file explorer would. When
-//! `SKWAD_SERVER_MEDIA_ROOTS` is set, browsing is confined to those folders:
-//! every path is canonicalised and confirmed to sit inside one before
-//! anything is read, so `..`, symlinks and absolute paths elsewhere fail
-//! closed. Listing a directory returns its subdirectories and a count of
-//! media files — what the picker needs to show and nothing more.
+//! this machine, so the picker browses this machine's folders. Where it may
+//! go is [`ServerConfig::read_reach`](crate::config::ServerConfig::read_reach),
+//! the same rule the path-taking commands follow (see [`crate::confine`]):
+//!
+//! * `SKWAD_SERVER_MEDIA_ROOTS` set: inside those folders only. Every path is
+//!   canonicalised and confirmed to sit inside one before anything is read,
+//!   so `..`, symlinks and absolute paths elsewhere fail closed.
+//! * not set, server on loopback (the one behind the desktop app): the drives
+//!   and shares this machine can reach, the way a file explorer would.
+//! * not set, server listening on the network: nothing, with a message that
+//!   says which setting is missing.
+//!
+//! Listing a directory returns its subdirectories and a count of media files
+//! — what the picker needs to show and nothing more.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -16,7 +23,7 @@ use axum::extract::{Query, State};
 use axum::Json;
 use serde::{Deserialize, Serialize};
 
-use crate::config::{resolve_within_roots, without_verbatim_prefix};
+use crate::config::{JailError, Reach};
 use crate::error::{blocking, ApiError, ApiResult};
 use crate::state::ServerState;
 
@@ -56,13 +63,17 @@ pub struct ListQuery {
     pub path: String,
 }
 
-/// The places a picker starts from: the configured media roots, or — when
-/// none are configured — every drive this machine has. A share is reached by
-/// typing its UNC path into the folder field.
+/// The places a picker starts from: the configured media roots, or — on a
+/// loopback server with none configured — every drive this machine has. A
+/// share is reached by typing its UNC path into the folder field.
 pub async fn roots(State(state): State<Arc<ServerState>>) -> ApiResult<Json<Vec<FsRoot>>> {
-    let media_roots = state.config.media_roots.clone();
+    let reach = state.config.read_reach();
     let listing = blocking(move || {
-        let roots = if media_roots.is_empty() { machine_drives() } else { media_roots };
+        let roots = match reach {
+            Reach::Within(roots) => roots,
+            Reach::Anywhere => machine_drives(),
+            Reach::Nowhere => return Err(JailError::NoRoots.into()),
+        };
         Ok(roots
             .iter()
             .map(|root| FsRoot {
@@ -92,26 +103,14 @@ fn machine_drives() -> Vec<PathBuf> {
     }
 }
 
-/// Where browsing may go. With media roots configured, inside them only;
-/// without, anywhere this machine can read — the picker is then the file
-/// explorer the person expected, for the machine that will do the scanning.
-fn resolve_browse_path(requested: &PathBuf, roots: &[PathBuf]) -> ApiResult<PathBuf> {
-    if roots.is_empty() {
-        let canonical = std::fs::canonicalize(requested)
-            .map_err(|e| ApiError::not_found(format!("{}: {e}", requested.display())))?;
-        return Ok(without_verbatim_prefix(canonical));
-    }
-    Ok(resolve_within_roots(requested, roots)?)
-}
-
 pub async fn list(
     State(state): State<Arc<ServerState>>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Json<FsListing>> {
-    let roots = state.config.media_roots.clone();
+    let reach = state.config.read_reach();
     let requested = PathBuf::from(&query.path);
     let listing = blocking(move || {
-        let canonical = resolve_browse_path(&requested, &roots)?;
+        let canonical = reach.resolve(&requested)?;
 
         let mut directories = Vec::new();
         let mut media_count = 0usize;
@@ -143,7 +142,7 @@ pub async fn list(
         // roots the only stop is the top of the drive.
         let parent = canonical
             .parent()
-            .filter(|p| resolve_browse_path(&p.to_path_buf(), &roots).is_ok())
+            .filter(|p| reach.resolve(p).is_ok())
             .map(|p| p.display().to_string());
 
         Ok(FsListing {
@@ -221,7 +220,7 @@ mod tests {
             eprintln!("no Users share on this machine; skipping");
             return;
         }
-        let resolved = resolve_browse_path(&unc, &[]).unwrap();
+        let resolved = Reach::Anywhere.resolve(&unc).unwrap();
         let text = resolved.to_string_lossy();
         assert!(text.starts_with(r"\\") && !text.starts_with(r"\\?\"), "{text}");
         assert!(std::fs::read_dir(&resolved).is_ok());

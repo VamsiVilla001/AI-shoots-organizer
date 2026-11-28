@@ -154,7 +154,13 @@ snapshot, not a delta.
 
 `/api/fs/roots` and `/api/fs/list` replace the native folder picker. Every
 incoming path is canonicalised — resolving `..` and symlinks — and confirmed to
-sit inside a configured root before anything is read. A parent link is only
+sit inside a configured root before anything is read. The same rule
+(`ServerConfig::read_reach`) governs the commands that read a path a client
+names: `confine.rs` checks `create_shoot`, `enroll_person`,
+`enroll_people_from_directory`, `preview_roster_file`, `load_skwad` and
+`approve_catalogue_library` before they run, so skipping the picker gets a
+caller nothing. With no media roots, a server on loopback confines nothing and
+one that listens on the network refuses everything. A parent link is only
 offered while it stays inside a root, so the picker cannot walk out one level at
 a time. Listings give subdirectory names and media counts, one level deep: no
 file names, no sizes, no way to enumerate a share.
@@ -172,10 +178,16 @@ on Unix catches it for the destination and every ancestor of it. Windows has no
 stable file index, so the path check stands alone there, as it always has on the
 desktop.
 
-On top of that the server confines destinations to `SKWAD_OUTPUT_ROOTS` (falling
-back to the media roots). With neither configured — a loopback server behind the
+On top of that the server confines destinations to `SKWAD_SERVER_OUTPUT_ROOTS`
+(falling back to the media roots), in `confine.rs`, for `preview_export`,
+`start_export` and `publish_skwad` (a blank destination there still means the
+library's own outbox). A destination may not exist yet: the nearest folder that
+does is canonicalised and must lie inside a root, and what is still to be created
+may not contain `..`. With neither configured — a loopback server behind the
 desktop app, where a native picker chose the folder — any path is allowed and the
-engine's own guard is the only check, which is exactly the desktop's position.
+engine's own guard is the only check, which is exactly the desktop's position. A
+server that listens on the network with neither configured refuses every
+destination.
 
 ### Auth
 

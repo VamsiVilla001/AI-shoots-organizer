@@ -1,33 +1,45 @@
-//! Keeps the paths a command is given inside the folders this server may read.
+//! Keeps the paths a command is given inside the folders this server may use.
 //!
 //! The folder browser (`/api/fs/*`) only shows what is inside the media
 //! roots, but a browser is a convenience, not a gate: a signed-in caller can
-//! post any path straight to `/api/invoke/create_shoot`. So the commands that
-//! read a file or folder named by the caller are checked here, with the same
-//! rule the browser uses, before they run:
+//! post any path straight to `/api/invoke/create_shoot`. So every command
+//! that takes a path is checked here before it runs, against the same
+//! [`Reach`] the browser uses:
 //!
-//! * no media roots configured: anything this machine can read, exactly as
-//!   the browser allows (and as the start-up warning says);
-//! * media roots configured: the path is canonicalised and must sit inside
-//!   one of them, so `..`, symlinks and absolute paths elsewhere fail closed.
+//! * a path to **read** (a shoot's source, reference photos, a roster file)
+//!   must exist and sit inside [`ServerConfig::read_reach`], the media roots;
+//! * a path to **write** (an export or a published catalogue) must sit
+//!   inside [`ServerConfig::write_reach`], the output roots or else the media
+//!   roots. It does not have to exist yet.
 //!
-//! An accepted path is replaced by its canonical form, so the command works
-//! on the folder that was checked and not on another spelling of it.
+//! `..`, symlinks and absolute paths elsewhere fail closed, and an accepted
+//! path is replaced by its canonical form, so the command works on the
+//! folder that was checked and not on another spelling of it. A server on
+//! loopback with no roots configured confines nothing and leaves the
+//! arguments exactly as they came; one that listens on the network with no
+//! roots refuses them all.
 //!
-//! Adding a command that takes a path means adding it to [`CONFINED`] or to
-//! [`NOT_CONFINED`]; a test fails until it is in one of them.
+//! The check and the command are two steps, so a folder swapped for a link
+//! between them is not caught here. Closing that needs the files opened
+//! relative to the checked folder, which the commands do not do yet.
+//!
+//! Adding a command that takes a path means adding it to [`READS`] or to
+//! [`WRITES`]; a test fails until it is in one of them.
+//!
+//! [`ServerConfig::read_reach`]: crate::config::ServerConfig::read_reach
+//! [`ServerConfig::write_reach`]: crate::config::ServerConfig::write_reach
 
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
 use crate::catalogues::INBOX;
-use crate::config::{resolve_within_roots, JailError};
+use crate::config::{resolve_new_within_roots, resolve_within_roots, JailError, Reach};
 
 /// Commands that read from a path the caller names, and the JSON arguments
 /// (camelCase, as they arrive) that hold those paths. An argument may be one
 /// path or a list of them.
-pub const CONFINED: &[(&str, &[&str])] = &[
+pub const READS: &[(&str, &[&str])] = &[
     ("create_shoot", &["sourcePath"]),
     ("enroll_person", &["photoPaths", "videoPath"]),
     ("enroll_people_from_directory", &["root"]),
@@ -36,26 +48,18 @@ pub const CONFINED: &[(&str, &[&str])] = &[
     ("approve_catalogue_library", &["root"]),
 ];
 
-/// Path arguments that are deliberately left alone, and why. These name
-/// where something is *written*; they are not covered by the media roots,
-/// which say where shoots may be read from.
-pub const NOT_CONFINED: &[(&str, &str, &str)] = &[
-    (
-        "preview_export",
-        "destination",
-        "an export goes wherever the editor wants it",
-    ),
-    (
-        "start_export",
-        "destination",
-        "an export goes wherever the editor wants it",
-    ),
-    (
-        "publish_skwad",
-        "destination",
-        "defaults to the outbox; a chosen destination is the publisher's",
-    ),
+/// Commands that write to a path the caller names. A blank destination is
+/// left alone: `publish_skwad` reads it as "the server's own outbox".
+pub const WRITES: &[(&str, &[&str])] = &[
+    ("preview_export", &["destination"]),
+    ("start_export", &["destination"]),
+    ("publish_skwad", &["destination"]),
 ];
+
+/// Whether `command` has a path argument at all.
+pub fn applies(command: &str) -> bool {
+    READS.iter().chain(WRITES).any(|(name, _)| *name == command)
+}
 
 /// Checks and canonicalises the path arguments of `command` in place.
 ///
@@ -65,31 +69,65 @@ pub const NOT_CONFINED: &[(&str, &str, &str)] = &[
 pub fn confine_arguments(
     command: &str,
     args: &mut Value,
-    media_roots: &[PathBuf],
+    read: &Reach,
+    write: &Reach,
     library_root: &Path,
 ) -> Result<(), JailError> {
-    if media_roots.is_empty() {
-        return Ok(());
+    if let Some((_, names)) = READS.iter().find(|(name, _)| *name == command) {
+        if let Some(mut roots) = roots_of(read) {
+            if command == "load_skwad" {
+                roots.push(library_root.join(INBOX));
+            }
+            each_path(args, names, |path| {
+                Ok(resolve_within_roots(Path::new(path), &roots)?
+                    .to_string_lossy()
+                    .into_owned())
+            })?;
+        }
     }
-    let Some((_, names)) = CONFINED.iter().find(|(name, _)| *name == command) else {
-        return Ok(());
-    };
-    let mut roots = media_roots.to_vec();
-    if command == "load_skwad" {
-        roots.push(library_root.join(INBOX));
+    if let Some((_, names)) = WRITES.iter().find(|(name, _)| *name == command) {
+        if let Some(roots) = roots_of(write) {
+            each_path(args, names, |path| {
+                if path.trim().is_empty() {
+                    return Ok(path.to_owned());
+                }
+                Ok(resolve_new_within_roots(Path::new(path), &roots)?
+                    .to_string_lossy()
+                    .into_owned())
+            })?;
+        }
     }
+    Ok(())
+}
+
+/// The folders a reach allows, or `None` when it allows everything. A reach
+/// of nowhere is an empty list, which refuses every path.
+fn roots_of(reach: &Reach) -> Option<Vec<PathBuf>> {
+    match reach {
+        Reach::Anywhere => None,
+        Reach::Within(roots) => Some(roots.clone()),
+        Reach::Nowhere => Some(Vec::new()),
+    }
+}
+
+/// Runs `check` over every path held by the named arguments and stores what
+/// it answers. Anything that is not a string or a list of strings is left
+/// for the command's own argument check, which refuses it.
+fn each_path(
+    args: &mut Value,
+    names: &[&str],
+    mut check: impl FnMut(&str) -> Result<String, JailError>,
+) -> Result<(), JailError> {
     let Some(object) = args.as_object_mut() else {
         return Ok(());
     };
-    for name in *names {
-        // Anything that is not a string or a list of strings is left for the
-        // command's own argument check, which refuses it.
+    for name in names {
         match object.get_mut(*name) {
-            Some(Value::String(path)) => *path = inside(path, &roots)?,
+            Some(Value::String(path)) => *path = check(path)?,
             Some(Value::Array(items)) => {
                 for item in items {
                     if let Value::String(path) = item {
-                        *path = inside(path, &roots)?;
+                        *path = check(path)?;
                     }
                 }
             }
@@ -97,12 +135,6 @@ pub fn confine_arguments(
         }
     }
     Ok(())
-}
-
-fn inside(path: &str, roots: &[PathBuf]) -> Result<String, JailError> {
-    Ok(resolve_within_roots(Path::new(path), roots)?
-        .to_string_lossy()
-        .into_owned())
 }
 
 #[cfg(test)]
@@ -113,16 +145,35 @@ mod tests {
     struct Folders {
         _dir: tempfile::TempDir,
         root: PathBuf,
+        output: PathBuf,
         outside: PathBuf,
         library: PathBuf,
+    }
+
+    impl Folders {
+        /// Media roots only: reads and writes are both held to `root`.
+        fn media_only(&self) -> (Reach, Reach) {
+            let reach = Reach::Within(vec![self.root.clone()]);
+            (reach.clone(), reach)
+        }
+
+        /// Reads from `root`, writes to `output`.
+        fn media_and_output(&self) -> (Reach, Reach) {
+            (
+                Reach::Within(vec![self.root.clone()]),
+                Reach::Within(vec![self.output.clone()]),
+            )
+        }
     }
 
     fn folders() -> Folders {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("shoots");
+        let output = dir.path().join("sorted");
         let outside = dir.path().join("private");
         let library = dir.path().join("library");
         std::fs::create_dir_all(root.join("day-1")).unwrap();
+        std::fs::create_dir_all(&output).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::create_dir_all(library.join(INBOX)).unwrap();
         std::fs::write(root.join("day-1").join("a.jpg"), b"x").unwrap();
@@ -131,6 +182,7 @@ mod tests {
         Folders {
             _dir: dir,
             root,
+            output,
             outside,
             library,
         }
@@ -140,13 +192,17 @@ mod tests {
         path.to_string_lossy().into_owned()
     }
 
+    fn confine(f: &Folders, command: &str, args: &mut Value, reach: (Reach, Reach)) -> Result<(), JailError> {
+        confine_arguments(command, args, &reach.0, &reach.1, &f.library)
+    }
+
     #[test]
     fn a_shoot_source_inside_a_root_is_accepted_in_its_canonical_form() {
         let f = folders();
         // Spelled the long way round, but still inside the root.
         let roundabout = f.root.join("day-1").join("..").join("day-1");
         let mut args = json!({ "name": "Day 1", "sourcePath": text(&roundabout) });
-        confine_arguments("create_shoot", &mut args, std::slice::from_ref(&f.root), &f.library).unwrap();
+        confine(&f, "create_shoot", &mut args, f.media_only()).unwrap();
         let accepted = args["sourcePath"].as_str().unwrap();
         assert!(!accepted.contains(".."), "{accepted}");
         assert!(accepted.ends_with("day-1"), "{accepted}");
@@ -157,7 +213,7 @@ mod tests {
     fn a_shoot_source_outside_every_root_is_refused() {
         let f = folders();
         let mut args = json!({ "name": "x", "sourcePath": text(&f.outside) });
-        let refused = confine_arguments("create_shoot", &mut args, std::slice::from_ref(&f.root), &f.library);
+        let refused = confine(&f, "create_shoot", &mut args, f.media_only());
         assert!(matches!(refused, Err(JailError::Outside(_))), "{refused:?}");
     }
 
@@ -166,7 +222,7 @@ mod tests {
         let f = folders();
         let escape = f.root.join("day-1").join("..").join("..").join("private");
         let mut args = json!({ "name": "x", "sourcePath": text(&escape) });
-        let refused = confine_arguments("create_shoot", &mut args, std::slice::from_ref(&f.root), &f.library);
+        let refused = confine(&f, "create_shoot", &mut args, f.media_only());
         assert!(matches!(refused, Err(JailError::Outside(_))), "{refused:?}");
     }
 
@@ -174,7 +230,7 @@ mod tests {
     fn a_folder_that_is_not_there_is_refused() {
         let f = folders();
         let mut args = json!({ "name": "x", "sourcePath": text(&f.root.join("no-such-day")) });
-        let refused = confine_arguments("create_shoot", &mut args, std::slice::from_ref(&f.root), &f.library);
+        let refused = confine(&f, "create_shoot", &mut args, f.media_only());
         assert!(matches!(refused, Err(JailError::Unreadable(_))), "{refused:?}");
     }
 
@@ -184,26 +240,26 @@ mod tests {
         let good = text(&f.root.join("day-1").join("a.jpg"));
         let bad = text(&f.outside.join("secret.csv"));
         let mut fine = json!({ "name": "p", "team": null, "photoPaths": [good.clone()], "videoPath": null });
-        confine_arguments("enroll_person", &mut fine, std::slice::from_ref(&f.root), &f.library).unwrap();
+        confine(&f, "enroll_person", &mut fine, f.media_only()).unwrap();
 
         let mut mixed =
             json!({ "name": "p", "team": null, "photoPaths": [good.clone(), bad.clone()], "videoPath": null });
-        assert!(confine_arguments("enroll_person", &mut mixed, std::slice::from_ref(&f.root), &f.library).is_err());
+        assert!(confine(&f, "enroll_person", &mut mixed, f.media_only()).is_err());
 
         let mut video = json!({ "name": "p", "team": null, "photoPaths": [good], "videoPath": bad });
-        assert!(confine_arguments("enroll_person", &mut video, std::slice::from_ref(&f.root), &f.library).is_err());
+        assert!(confine(&f, "enroll_person", &mut video, f.media_only()).is_err());
     }
 
     #[test]
-    fn every_confined_command_refuses_a_path_outside_the_roots() {
+    fn every_reading_command_refuses_a_path_outside_the_roots() {
         let f = folders();
         let secret = text(&f.outside.join("secret.csv"));
         let outside = text(&f.outside);
-        for (command, names) in CONFINED {
+        for (command, names) in READS {
             for name in *names {
                 for value in [json!(secret), json!(outside), json!([secret])] {
                     let mut args = json!({ *name: value });
-                    let refused = confine_arguments(command, &mut args, std::slice::from_ref(&f.root), &f.library);
+                    let refused = confine(&f, command, &mut args, f.media_only());
                     assert!(refused.is_err(), "{command}.{name} accepted {args}");
                 }
             }
@@ -215,30 +271,108 @@ mod tests {
         let f = folders();
         let uploaded = text(&f.library.join(INBOX).join("one.skwad"));
         let mut args = json!({ "path": uploaded, "passphrase": null });
-        confine_arguments("load_skwad", &mut args, std::slice::from_ref(&f.root), &f.library).unwrap();
+        confine(&f, "load_skwad", &mut args, f.media_only()).unwrap();
 
         // The inbox is opened for `load_skwad` only, and only the inbox.
         std::fs::create_dir_all(f.library.join("auth")).unwrap();
         std::fs::write(f.library.join("auth").join("credentials.json"), b"{}").unwrap();
         let credentials = text(&f.library.join("auth").join("credentials.json"));
         let mut args = json!({ "path": credentials, "passphrase": null });
-        assert!(confine_arguments("load_skwad", &mut args, std::slice::from_ref(&f.root), &f.library).is_err());
+        assert!(confine(&f, "load_skwad", &mut args, f.media_only()).is_err());
         let mut args = json!({ "path": uploaded });
-        assert!(confine_arguments(
-            "preview_roster_file",
-            &mut args,
-            std::slice::from_ref(&f.root),
-            &f.library
-        )
-        .is_err());
+        assert!(confine(&f, "preview_roster_file", &mut args, f.media_only()).is_err());
     }
 
     #[test]
-    fn without_media_roots_nothing_is_confined_like_the_browser() {
+    fn an_export_may_be_written_inside_the_output_roots_and_nowhere_else() {
         let f = folders();
-        let before = json!({ "name": "x", "sourcePath": text(&f.outside) });
+        for command in ["preview_export", "start_export"] {
+            // A folder that does not exist yet, which is the usual case.
+            let new = f.output.join("day-1").join("by-player");
+            let mut args = json!({ "shootId": 1, "destination": text(&new), "options": {} });
+            confine(&f, command, &mut args, f.media_and_output()).unwrap();
+            let accepted = args["destination"].as_str().unwrap();
+            assert!(
+                accepted.ends_with("by-player") && !accepted.starts_with(r"\\?\"),
+                "{accepted}"
+            );
+
+            for refused in [
+                f.outside.join("exported"),
+                f.outside.clone(),
+                // With output roots set, the media roots are not a place to write.
+                f.root.join("exported"),
+                f.output.join("..").join("private").join("exported"),
+                f.output.join("not-yet").join("..").join("..").join("private"),
+            ] {
+                let mut args = json!({ "shootId": 1, "destination": text(&refused), "options": {} });
+                let outcome = confine(&f, command, &mut args, f.media_and_output());
+                assert!(outcome.is_err(), "{command} accepted {refused:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn without_output_roots_an_export_is_held_to_the_media_roots() {
+        let f = folders();
+        let mut args = json!({ "shootId": 1, "destination": text(&f.root.join("exported")), "options": {} });
+        confine(&f, "start_export", &mut args, f.media_only()).unwrap();
+        let mut args = json!({ "shootId": 1, "destination": text(&f.output.join("exported")), "options": {} });
+        assert!(confine(&f, "start_export", &mut args, f.media_only()).is_err());
+    }
+
+    #[test]
+    fn publishing_to_the_outbox_needs_no_path_and_a_chosen_path_is_confined() {
+        let f = folders();
+        // Blank means the server's own outbox, and stays blank.
+        for blank in ["", "   "] {
+            let mut args = json!({ "shootId": 1, "destination": blank, "passphrase": "p" });
+            confine(&f, "publish_skwad", &mut args, f.media_and_output()).unwrap();
+            assert_eq!(args["destination"], json!(blank));
+            // Even on a server that will open no folder for a client.
+            confine(&f, "publish_skwad", &mut args, (Reach::Nowhere, Reach::Nowhere)).unwrap();
+        }
+        let mut args = json!({ "shootId": 1, "destination": text(&f.output.join("day-1.skwad")), "passphrase": "p" });
+        confine(&f, "publish_skwad", &mut args, f.media_and_output()).unwrap();
+        let mut args = json!({ "shootId": 1, "destination": text(&f.outside.join("day-1.skwad")), "passphrase": "p" });
+        assert!(confine(&f, "publish_skwad", &mut args, f.media_and_output()).is_err());
+    }
+
+    #[test]
+    fn a_network_server_without_roots_refuses_every_path() {
+        let f = folders();
+        let nowhere = || (Reach::Nowhere, Reach::Nowhere);
+        // Folders that exist and would be fine anywhere else.
+        let inside = text(&f.root.join("day-1"));
+        for (command, names) in READS.iter().chain(WRITES) {
+            for name in *names {
+                let mut args = json!({ *name: inside });
+                let refused = confine(&f, command, &mut args, nowhere());
+                assert!(
+                    matches!(refused, Err(JailError::NoRoots)) || *command == "load_skwad",
+                    "{command}.{name}: {refused:?}"
+                );
+                assert!(refused.is_err(), "{command}.{name} accepted a path");
+            }
+        }
+        // The one thing it still reads is a catalogue a client uploaded to it.
+        let uploaded = text(&f.library.join(INBOX).join("one.skwad"));
+        let mut args = json!({ "path": uploaded, "passphrase": null });
+        confine(&f, "load_skwad", &mut args, nowhere()).unwrap();
+    }
+
+    #[test]
+    fn a_loopback_server_without_roots_confines_nothing_like_the_browser() {
+        let f = folders();
+        let anywhere = || (Reach::Anywhere, Reach::Anywhere);
+        let before = json!({ "name": "x", "sourcePath": text(&f.outside.join("..").join("private")) });
         let mut args = before.clone();
-        confine_arguments("create_shoot", &mut args, &[], &f.library).unwrap();
+        confine(&f, "create_shoot", &mut args, anywhere()).unwrap();
+        assert_eq!(args, before, "the argument is not even respelled");
+
+        let before = json!({ "shootId": 1, "destination": text(&f.outside.join("exported")), "options": {} });
+        let mut args = before.clone();
+        confine(&f, "start_export", &mut args, anywhere()).unwrap();
         assert_eq!(args, before);
     }
 
@@ -247,16 +381,18 @@ mod tests {
         let f = folders();
         let before = json!({ "shootId": 1, "name": text(&f.outside) });
         let mut args = before.clone();
-        confine_arguments("rename_shoot", &mut args, std::slice::from_ref(&f.root), &f.library).unwrap();
+        confine(&f, "rename_shoot", &mut args, f.media_only()).unwrap();
         assert_eq!(args, before);
+        assert!(!applies("rename_shoot"));
+        assert!(applies("create_shoot") && applies("start_export"));
         // The shoot's *name* may be anything; only its source is a path.
         let mut args = json!({ "name": text(&f.outside), "sourcePath": text(&f.root) });
-        confine_arguments("create_shoot", &mut args, std::slice::from_ref(&f.root), &f.library).unwrap();
+        confine(&f, "create_shoot", &mut args, f.media_only()).unwrap();
         assert_eq!(args["name"], json!(text(&f.outside)));
     }
 
     /// Reads the command table itself, so a new command that takes a path
-    /// cannot be added without deciding whether it is confined.
+    /// cannot be added without deciding how it is confined.
     #[test]
     fn every_path_argument_in_the_registry_is_accounted_for() {
         let registry = include_str!("../../app-core/src/api/mod.rs");
@@ -302,17 +438,17 @@ mod tests {
                 }
                 seen += 1;
                 let name = camel(argument);
-                let confined = CONFINED
+                let listed = READS
                     .iter()
+                    .chain(WRITES)
                     .any(|(c, names)| *c == command && names.contains(&name.as_str()));
-                let excused = NOT_CONFINED.iter().any(|(c, a, _)| *c == command && *a == name);
                 assert!(
-                    confined || excused,
-                    "`{command}` takes the path argument `{name}`: add it to CONFINED or to NOT_CONFINED"
+                    listed,
+                    "`{command}` takes the path argument `{name}`: add it to READS or to WRITES"
                 );
             }
         }
-        let listed: usize = CONFINED.iter().map(|(_, names)| names.len()).sum::<usize>() + NOT_CONFINED.len();
+        let listed: usize = READS.iter().chain(WRITES).map(|(_, names)| names.len()).sum();
         assert_eq!(seen, listed, "the tables name an argument the registry does not have");
     }
 }

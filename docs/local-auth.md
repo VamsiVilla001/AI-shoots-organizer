@@ -60,6 +60,14 @@ knows an email address can keep that account locked by guessing; the first
 lock is short for that reason. The count is kept in memory and starts again
 when the app or server restarts.
 
+The server also counts wrong passwords per network address, whichever accounts
+they were for: 30 in ten minutes lock that address for five minutes, then ten,
+twenty, forty and at most sixty, and the same 429 answer applies. It is looser
+because a whole office can sit behind one address. Requests from the server's own
+machine are never counted, since a reverse proxy on that machine makes every
+caller look local. Behind such a proxy this limit does nothing and the
+per-account one is all there is.
+
 ## Roles and the admin panel
 
 Every account is an `admin` or a `member`. Administrators get a **Users** panel

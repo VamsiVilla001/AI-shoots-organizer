@@ -47,7 +47,7 @@ const BOOTSTRAP_FILE: &str = "first-admin-password.txt";
 /// Present once [`retire_shared_seed`] has run for a credential file.
 const RETIRED_MARKER_FILE: &str = ".shared-seed-retired";
 /// What a wrong email or password is told. Also what the limiter counts.
-const BAD_CREDENTIALS: &str = "email or password is incorrect";
+pub const BAD_CREDENTIALS: &str = "email or password is incorrect";
 /// The team roster written to a fresh credential file on first launch.
 const SEED_USERS: &[(&str, &str, UserRole)] = &[
     ("aashish.gupta@tesseractesports.com", "Aashish Gupta", UserRole::Member),
