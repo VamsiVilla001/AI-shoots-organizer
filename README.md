@@ -33,6 +33,7 @@ crates/
   video-analysis/        Scene detection and frame sampling over FFmpeg
   export-engine/         Group-wise native shortcut export
   catalogue/             Encrypted package, portable schema and path safety
+  ingest/                Venue ingest (V3 R1): the `skwad-ingest` command line and library, verified two-copy card copy, manifests, office importer. Not wired into the app yet
 services/backend/        Backend-only validation, signing and key rewrapping
 supabase/                Retained prototype migrations; not used by local auth
 packages/shared-types/   TypeScript mirrors of every IPC type
