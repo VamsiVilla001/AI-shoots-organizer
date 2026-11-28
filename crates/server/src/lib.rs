@@ -25,6 +25,7 @@
 pub mod auth;
 pub mod catalogues;
 pub mod config;
+pub mod confine;
 pub mod error;
 pub mod fsbrowse;
 pub mod health;
@@ -139,8 +140,8 @@ pub fn boot_with(config: ServerConfig, paths: AppPaths, db: Database) -> anyhow:
 
     if config.media_roots.is_empty() {
         tracing::warn!(
-            "no SKWAD_SERVER_MEDIA_ROOTS configured: the folder browser is disabled, so clients \
-             cannot pick a shoot source. Set it to the folders shoots live under."
+            "no SKWAD_SERVER_MEDIA_ROOTS configured: every signed-in user can browse, index and \
+             read from any folder this machine can read. Set it to the folders shoots live under."
         );
     }
 
@@ -245,7 +246,7 @@ async fn invoke(
     Path(command): Path<String>,
     body: Bytes,
 ) -> ApiResult<Response> {
-    let args: serde_json::Value = if body.is_empty() {
+    let mut args: serde_json::Value = if body.is_empty() {
         serde_json::Value::Null
     } else {
         serde_json::from_slice(&body).map_err(|e| ApiError::bad_request(format!("the request body is not JSON: {e}")))?
@@ -256,6 +257,19 @@ async fn invoke(
     }
     if !api::COMMANDS.contains(&command.as_str()) {
         return Err(ApiError::not_found(format!("unknown command `{command}`")));
+    }
+
+    // The folder browser only offers what is inside the media roots; this is
+    // what makes that true for a caller who skips the browser.
+    if confine::CONFINED.iter().any(|(name, _)| *name == command) {
+        let roots = state.config.media_roots.clone();
+        let library = state.core.paths.root.clone();
+        let name = command.clone();
+        args = blocking(move || {
+            confine::confine_arguments(&name, &mut args, &roots, &library)?;
+            Ok(args)
+        })
+        .await?;
     }
 
     // A sign-in has no session yet; its identity store is bound to the

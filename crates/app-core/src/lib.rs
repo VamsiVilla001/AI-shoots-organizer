@@ -36,6 +36,7 @@ pub mod resource_monitor;
 pub mod settings;
 pub mod stages;
 pub mod state;
+pub mod throttle;
 pub mod work_api;
 pub mod worker;
 

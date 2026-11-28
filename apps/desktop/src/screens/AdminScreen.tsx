@@ -13,8 +13,17 @@ import * as api from '../api'
 import { Icon } from '../components/Icon'
 import { useUi } from '../store'
 
-/** Kept in step with `SEED_PASSWORD` in `catalogue.rs`. */
-const TESTING_PASSWORD = 'Tess@123'
+/**
+ * A temporary password to hand to one person: 16 characters from the
+ * browser's secure generator, without the look-alikes (l, o, 0, 1).
+ * There is no shared or default password. Every account gets its own.
+ */
+function temporaryPassword(): string {
+  const alphabet = 'abcdefghijkmnpqrstuvwxyz23456789'
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  const letters = Array.from(bytes, (byte) => alphabet[byte % alphabet.length])
+  return [0, 4, 8, 12].map((start) => letters.slice(start, start + 4).join('')).join('-')
+}
 
 interface Draft {
   email: string
@@ -28,7 +37,7 @@ export function AdminScreen() {
   const queryClient = useQueryClient()
   const pushNotice = useUi((state) => state.pushNotice)
   const [draft, setDraft] = useState<Draft>(emptyDraft)
-  const [password, setPassword] = useState('')
+  const [password, setPassword] = useState(temporaryPassword)
   const [filter, setFilter] = useState('')
   const [editing, setEditing] = useState<string | null>(null)
   const [edit, setEdit] = useState<Draft & { enabled: boolean }>({ ...emptyDraft, enabled: true })
@@ -52,11 +61,11 @@ export function AdminScreen() {
         email: draft.email.trim(),
         displayName: draft.displayName.trim(),
         role: draft.role,
-        password: password.trim() === '' ? null : password,
+        password,
       }),
     onSuccess: (roster) => {
       setDraft(emptyDraft)
-      setPassword('')
+      setPassword(temporaryPassword())
       applied('Account added.')(roster)
     },
     onError: failed,
@@ -97,7 +106,7 @@ export function AdminScreen() {
 
   const submitNew = (event: FormEvent) => {
     event.preventDefault()
-    if (!draft.email.trim() || !draft.displayName.trim()) return
+    if (!draft.email.trim() || !draft.displayName.trim() || password.trim().length < 6) return
     create.mutate()
   }
 
@@ -110,7 +119,7 @@ export function AdminScreen() {
   const startReset = (user: LocalUser) => {
     setEditing(null)
     setResetting(user.email)
-    setResetPassword(TESTING_PASSWORD)
+    setResetPassword(temporaryPassword())
   }
 
   const needle = filter.trim().toLowerCase()
@@ -155,10 +164,10 @@ export function AdminScreen() {
             <option value="admin">Administrator</option>
           </select>
         </label>
-        <label className="field"><span>Password</span>
-          <input type="text" minLength={6} value={password} placeholder={TESTING_PASSWORD}
+        <label className="field"><span>Temporary password</span>
+          <input type="text" required minLength={6} value={password}
             onChange={(event) => setPassword(event.target.value)} />
-          <span className="hint">Left blank, the account starts on {TESTING_PASSWORD}.</span>
+          <span className="hint">Made for this account only. Copy it and give it to the person.</span>
         </label>
         <button className="primary" disabled={busy}><Icon name="add" />{create.isPending ? 'Adding…' : 'Add account'}</button>
       </form>
@@ -230,7 +239,7 @@ export function AdminScreen() {
 
       {users.data && rows.length === 0 && <p className="hint">No account matches that filter.</p>}
       <p className="hint admin-note">
-        Testing build: everyone signs in with {TESTING_PASSWORD} and is never asked to change it on first sign-in.
+        An account nobody has set a password for cannot sign in. Use Reset password to give it one.
       </p>
     </section>
   </>

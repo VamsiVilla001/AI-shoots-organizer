@@ -135,8 +135,8 @@ export interface NewLocalUser {
   email: string
   displayName: string
   role: LocalUserRole
-  /** Left null, the account starts on the shared testing password. */
-  password: string | null
+  /** Required. There is no default password; the backend refuses `null`. */
+  password: string
 }
 
 export interface LocalUserUpdate {

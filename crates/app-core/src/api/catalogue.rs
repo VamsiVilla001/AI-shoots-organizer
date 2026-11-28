@@ -34,8 +34,20 @@ const PROFILE_KEY_PREFIX: &str = "local_user_profile:";
 // Whether seeded and reset accounts must change their password is a runtime
 // decision now — see `AppState::enforce_password_change`: off for the local
 // app, on for the server.
-/// Password every seeded account starts with while the team tests the build.
-const SEED_PASSWORD: &str = "Tess@123";
+
+/// The password every seeded account used to start with. It is in this
+/// repository's history, so it is public, and it must never again be the
+/// password of anything. It stays here for one reason: a credential file
+/// written by an older build still holds accounts on it, and the server
+/// recognises and locks those at start-up (see [`retire_shared_seed`]).
+const RETIRED_SEED_PASSWORD: &str = "Tess@123";
+/// Where the one-time administrator password of a fresh credential file is
+/// written, next to that file.
+const BOOTSTRAP_FILE: &str = "first-admin-password.txt";
+/// Present once [`retire_shared_seed`] has run for a credential file.
+const RETIRED_MARKER_FILE: &str = ".shared-seed-retired";
+/// What a wrong email or password is told. Also what the limiter counts.
+const BAD_CREDENTIALS: &str = "email or password is incorrect";
 /// The team roster written to a fresh credential file on first launch.
 const SEED_USERS: &[(&str, &str, UserRole)] = &[
     ("aashish.gupta@tesseractesports.com", "Aashish Gupta", UserRole::Member),
@@ -408,6 +420,16 @@ pub fn ensure_local_auth(state: &AppState) {
         Ok(auth) => tracing::info!(accounts = auth.users.len(), "local credential file ready"),
         Err(error) => tracing::warn!(%error.message, "could not prepare the local credential file"),
     }
+    if state.enforce_password_change() {
+        match retire_shared_seed(&auth_file_path(state)) {
+            Ok(0) => {}
+            Ok(locked) => tracing::warn!(
+                locked,
+                "accounts still on the retired shared seed password were locked; an administrator must set a new password for each"
+            ),
+            Err(error) => tracing::warn!(%error.message, "could not retire the shared seed password"),
+        }
+    }
 }
 
 // --- user administration --------------------------------------------------
@@ -429,7 +451,12 @@ pub fn create_local_user(ctx: &Ctx, user: NewLocalUser) -> Result<Vec<LocalUser>
     {
         return Err(command_error("an account with that email already exists"));
     }
-    let password = Zeroizing::new(user.password.unwrap_or_else(|| SEED_PASSWORD.to_owned()));
+    // There is no default password: a shared one is what let a stranger take
+    // over any account nobody had claimed yet.
+    let password = Zeroizing::new(
+        user.password
+            .ok_or_else(|| command_error("give the new account a temporary password"))?,
+    );
     check_password(&password)?;
     auth.users.push(LocalCredential {
         id: Some(Uuid::new_v4().to_string()),
@@ -483,7 +510,9 @@ pub fn reset_local_user_password(
         .ok_or_else(|| command_error("that account no longer exists"))?;
     record.password_hash = hash;
     record.must_change_password = ctx.state.enforce_password_change();
-    save_roster(&ctx.state, auth)
+    let rows = save_roster(&ctx.state, auth)?;
+    retire_bootstrap_file(&auth_file_path(&ctx.state), &email);
+    Ok(rows)
 }
 
 pub fn delete_local_user(ctx: &Ctx, email: String) -> Result<Vec<LocalUser>> {
@@ -538,7 +567,9 @@ pub fn upsert_user(auth_path: &Path, email: &str, display_name: &str, password: 
     let display_name = clean_display_name(display_name)?;
     check_password(password)?;
     if !auth_path.exists() {
-        seed_local_auth(auth_path, false)?;
+        // The caller is about to say who the administrator is, so the roster
+        // is written without a one-time administrator password.
+        seed_local_auth(auth_path, false, false)?;
     }
     let bytes = std::fs::read(auth_path).map_err(command_error)?;
     let mut auth: LocalAuthFile = serde_json::from_slice(&bytes)
@@ -561,7 +592,7 @@ pub fn upsert_user(auth_path: &Path, email: &str, display_name: &str, password: 
             let id = Uuid::new_v4().to_string();
             auth.users.push(LocalCredential {
                 id: Some(id.clone()),
-                email,
+                email: email.clone(),
                 display_name,
                 password_hash: hash,
                 enabled: true,
@@ -572,6 +603,7 @@ pub fn upsert_user(auth_path: &Path, email: &str, display_name: &str, password: 
         }
     };
     write_local_auth(auth_path, &auth)?;
+    retire_bootstrap_file(auth_path, &email);
     Ok(id)
 }
 
@@ -1016,7 +1048,7 @@ pub fn auth_file_path(state: &AppState) -> PathBuf {
 fn load_local_auth(state: &AppState) -> Result<LocalAuthFile> {
     let path = auth_file_path(state);
     if !path.exists() {
-        seed_local_auth(&path, state.enforce_password_change())?;
+        seed_local_auth(&path, state.enforce_password_change(), true)?;
     }
     let metadata = std::fs::metadata(&path).map_err(|_| {
         command_error(format!(
@@ -1039,17 +1071,31 @@ fn load_local_auth(state: &AppState) -> Result<LocalAuthFile> {
     // A file written before roles existed has nobody who can open the admin
     // panel, so the roster is adopted once. After that the panel owns the file
     // and accounts an administrator removed stay removed.
-    if !auth.users.iter().any(|user| user.role == UserRole::Admin) && adopt_seed_roster(&mut auth, state.enforce_password_change())? {
-        write_local_auth(&path, &auth)?;
+    if !auth.users.iter().any(|user| user.role == UserRole::Admin) {
+        let (changed, bootstrap) = adopt_seed_roster(&mut auth, state.enforce_password_change())?;
+        if changed {
+            // The password file first: if writing the roster then failed, the
+            // worst case is a file that opens nothing, never an administrator
+            // nobody can sign in as.
+            if let Some(bootstrap) = &bootstrap {
+                write_bootstrap_file(&path, bootstrap)?;
+            }
+            write_local_auth(&path, &auth)?;
+        }
     }
     Ok(auth)
 }
 
 /// Adds the seeded roster to a credential file that predates roles, keeping
 /// the passwords of accounts that are already there. Answers whether anything
-/// changed.
-fn adopt_seed_roster(auth: &mut LocalAuthFile, enforce_password_change: bool) -> Result<bool> {
+/// changed, and the one-time administrator password if this had to create the
+/// administrator.
+fn adopt_seed_roster(
+    auth: &mut LocalAuthFile,
+    enforce_password_change: bool,
+) -> Result<(bool, Option<Bootstrap>)> {
     let mut changed = false;
+    let mut bootstrap = None;
     for (email, display_name, role) in SEED_USERS {
         match auth
             .users
@@ -1064,35 +1110,56 @@ fn adopt_seed_roster(auth: &mut LocalAuthFile, enforce_password_change: bool) ->
                 }
             }
             None => {
-                auth.users.push(LocalCredential {
-                    id: Some(Uuid::new_v4().to_string()),
-                    email: (*email).to_owned(),
-                    display_name: (*display_name).to_owned(),
-                    password_hash: hash_password(SEED_PASSWORD)?,
-                    enabled: true,
-                    must_change_password: enforce_password_change,
-                    role: *role,
-                });
+                auth.users.push(seeded_credential(
+                    email,
+                    display_name,
+                    *role,
+                    enforce_password_change,
+                    &mut bootstrap,
+                    true,
+                )?);
                 changed = true;
             }
         }
     }
-    Ok(changed)
+    Ok((changed, bootstrap))
 }
 
+/// Checks an email and password. Too many wrong passwords for one account in
+/// a short time locks it for a while, and the error says for how long.
 fn authenticate_local(state: &AppState, email: &str, password: &str) -> Result<LocalAccount> {
+    let key = email.trim().to_lowercase();
+    if let Err(wait) = state.sign_in_limiter.check(&key) {
+        let minutes = wait.as_secs().div_ceil(60).max(1);
+        return Err(CommandError::too_many_requests(format!(
+            "too many failed sign-in attempts for this account; try again in {minutes} minute{}",
+            if minutes == 1 { "" } else { "s" }
+        )));
+    }
+    let outcome = verify_credentials(state, email, password);
+    match &outcome {
+        Ok(_) => state.sign_in_limiter.record_success(&key),
+        // Only a wrong email or password counts. A damaged credential file is
+        // not something the person typing can be blamed for.
+        Err(error) if error.message == BAD_CREDENTIALS => state.sign_in_limiter.record_failure(&key),
+        Err(_) => {}
+    }
+    outcome
+}
+
+fn verify_credentials(state: &AppState, email: &str, password: &str) -> Result<LocalAccount> {
     let email = email.trim();
     let auth = load_local_auth(state)?;
     let user = auth
         .users
         .iter()
         .find(|user| user.enabled && user.email.eq_ignore_ascii_case(email))
-        .ok_or_else(|| command_error("email or password is incorrect"))?;
+        .ok_or_else(|| command_error(BAD_CREDENTIALS))?;
     let parsed = PasswordHash::new(&user.password_hash)
         .map_err(|_| command_error("the credential file contains an invalid password hash"))?;
     Argon2::default()
         .verify_password(password.as_bytes(), &parsed)
-        .map_err(|_| command_error("email or password is incorrect"))?;
+        .map_err(|_| command_error(BAD_CREDENTIALS))?;
     let canonical_email = user.email.trim().to_lowercase();
     let id = credential_id(user);
     let display_name = user.display_name.trim();
@@ -1121,7 +1188,9 @@ fn update_local_password(state: &AppState, email: &str, new_password: &str) -> R
         .map_err(command_error)?
         .to_string();
     user.must_change_password = false;
-    write_local_auth(&path, &auth)
+    write_local_auth(&path, &auth)?;
+    retire_bootstrap_file(&path, email);
+    Ok(())
 }
 
 fn write_local_auth(path: &Path, auth: &LocalAuthFile) -> Result<()> {
@@ -1152,23 +1221,135 @@ fn hash_password(password: &str) -> Result<String> {
         .to_string())
 }
 
-/// Writes the team roster the first time the app runs on a machine, so the
-/// build is testable without running the provisioning binary by hand.
-fn seed_local_auth(path: &Path, enforce_password_change: bool) -> Result<()> {
+/// A secret nobody is told: 122 bits from the operating system's generator,
+/// in groups of four so that it can be read out or typed.
+fn random_secret() -> String {
+    let hex = Uuid::new_v4().simple().to_string();
+    hex.as_bytes()
+        .chunks(4)
+        .map(|chunk| std::str::from_utf8(chunk).unwrap_or_default())
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+/// The one account that can be signed in to straight after a fresh credential
+/// file is written, and the password it was given.
+struct Bootstrap {
+    email: String,
+    password: Zeroizing<String>,
+}
+
+/// A roster entry for the seeded team. The account exists, so an
+/// administrator can see it, but its password is random and thrown away: it
+/// cannot be signed in to until an administrator sets one for it
+/// (`reset_local_user_password`). The first seeded administrator is the one
+/// exception when `allow_bootstrap` is set, because somebody has to be able
+/// to get in; that password is written to [`BOOTSTRAP_FILE`], not into the
+/// source.
+fn seeded_credential(
+    email: &str,
+    display_name: &str,
+    role: UserRole,
+    enforce_password_change: bool,
+    bootstrap: &mut Option<Bootstrap>,
+    allow_bootstrap: bool,
+) -> Result<LocalCredential> {
+    let password = Zeroizing::new(random_secret());
+    let password_hash = hash_password(&password)?;
+    if allow_bootstrap && role == UserRole::Admin && bootstrap.is_none() {
+        *bootstrap = Some(Bootstrap {
+            email: email.to_owned(),
+            password,
+        });
+    }
+    Ok(LocalCredential {
+        id: Some(Uuid::new_v4().to_string()),
+        email: email.to_owned(),
+        display_name: display_name.to_owned(),
+        password_hash,
+        enabled: true,
+        must_change_password: enforce_password_change,
+        role,
+    })
+}
+
+fn bootstrap_file_path(auth_path: &Path) -> PathBuf {
+    auth_path.with_file_name(BOOTSTRAP_FILE)
+}
+
+/// Writes the one-time administrator password where only whoever runs the
+/// server (or the app) can read it.
+fn write_bootstrap_file(auth_path: &Path, bootstrap: &Bootstrap) -> Result<()> {
+    let path = bootstrap_file_path(auth_path);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(command_error)?;
+    }
+    let text = format!(
+        "SKWAD first administrator\r\n\
+         \r\n\
+         email:    {}\r\n\
+         password: {}\r\n\
+         \r\n\
+         Sign in with these, then choose your own password. This file is deleted\r\n\
+         when that account's password changes. Delete it yourself if it outlives that.\r\n",
+        bootstrap.email,
+        bootstrap.password.as_str()
+    );
+    write_private(&path, text.as_bytes())?;
+    tracing::warn!(
+        file = %path.display(),
+        "a one-time administrator password was written to this file; no account has a password anyone else knows"
+    );
+    Ok(())
+}
+
+/// Removes the one-time password file once the account it was for has a
+/// password of its own. Best effort: a file that cannot be removed is not a
+/// reason to refuse a password change.
+fn retire_bootstrap_file(auth_path: &Path, email: &str) {
+    let path = bootstrap_file_path(auth_path);
+    let Ok(text) = std::fs::read_to_string(&path) else { return };
+    let wanted = format!("email:    {}", email.trim());
+    if text.lines().any(|line| line.trim_end().eq_ignore_ascii_case(&wanted)) {
+        let _ = std::fs::remove_file(&path);
+    }
+}
+
+/// Creates a file only its owner can read, where the platform has such a thing.
+fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path).map_err(command_error)?;
+    file.write_all(bytes).map_err(command_error)?;
+    Ok(())
+}
+
+/// Writes the team roster the first time the app runs on a machine. Nobody
+/// has a password anyone else knows; see [`seeded_credential`].
+fn seed_local_auth(path: &Path, enforce_password_change: bool, allow_bootstrap: bool) -> Result<()> {
+    let mut bootstrap = None;
     let users = SEED_USERS
         .iter()
         .map(|(email, display_name, role)| {
-            Ok(LocalCredential {
-                id: Some(Uuid::new_v4().to_string()),
-                email: (*email).to_owned(),
-                display_name: (*display_name).to_owned(),
-                password_hash: hash_password(SEED_PASSWORD)?,
-                enabled: true,
-                must_change_password: enforce_password_change,
-                role: *role,
-            })
+            seeded_credential(
+                email,
+                display_name,
+                *role,
+                enforce_password_change,
+                &mut bootstrap,
+                allow_bootstrap,
+            )
         })
         .collect::<Result<Vec<_>>>()?;
+    if let Some(bootstrap) = &bootstrap {
+        write_bootstrap_file(path, bootstrap)?;
+    }
     write_local_auth(
         path,
         &LocalAuthFile {
@@ -1176,6 +1357,60 @@ fn seed_local_auth(path: &Path, enforce_password_change: bool) -> Result<()> {
             users,
         },
     )
+}
+
+/// A credential file written by an older build gave every seeded account the
+/// same published password, so on a server anyone who knew an account's email
+/// could take it over. This runs once per file on the server (the desktop
+/// keeps its own testing posture): every account still on that password is
+/// given a random one nobody knows, and if that leaves no administrator who
+/// can sign in, the first retired administrator gets a one-time password in
+/// [`BOOTSTRAP_FILE`]. Accounts whose owners chose their own password are
+/// untouched. Returns how many accounts were locked.
+fn retire_shared_seed(auth_path: &Path) -> Result<usize> {
+    let marker = auth_path.with_file_name(RETIRED_MARKER_FILE);
+    if marker.exists() || !auth_path.exists() {
+        return Ok(0);
+    }
+    let bytes = std::fs::read(auth_path).map_err(command_error)?;
+    let mut auth: LocalAuthFile = serde_json::from_slice(&bytes)
+        .map_err(|error| command_error(format!("local credential file is invalid: {error}")))?;
+    let argon2 = Argon2::default();
+    let mut retired = Vec::new();
+    for (position, user) in auth.users.iter().enumerate() {
+        let Ok(parsed) = PasswordHash::new(&user.password_hash) else { continue };
+        if argon2.verify_password(RETIRED_SEED_PASSWORD.as_bytes(), &parsed).is_ok() {
+            retired.push(position);
+        }
+    }
+    let admin_still_usable = auth
+        .users
+        .iter()
+        .enumerate()
+        .any(|(position, user)| user.enabled && user.role == UserRole::Admin && !retired.contains(&position));
+    let mut bootstrap = None;
+    for &position in &retired {
+        let user = &mut auth.users[position];
+        let password = Zeroizing::new(random_secret());
+        user.password_hash = hash_password(&password)?;
+        user.must_change_password = true;
+        if !admin_still_usable && user.enabled && user.role == UserRole::Admin && bootstrap.is_none() {
+            bootstrap = Some(Bootstrap {
+                email: user.email.clone(),
+                password,
+            });
+        }
+    }
+    if !retired.is_empty() {
+        if let Some(bootstrap) = &bootstrap {
+            write_bootstrap_file(auth_path, bootstrap)?;
+        }
+        write_local_auth(auth_path, &auth)?;
+    }
+    // Last, so a failure above is tried again at the next start.
+    std::fs::write(&marker, b"The shared seed password was retired for this credential file.\r\n")
+        .map_err(command_error)?;
+    Ok(retired.len())
 }
 
 fn profile_key(account_id: &str) -> String {
@@ -1327,12 +1562,75 @@ mod tests {
     use skwad_database::Database;
     use uuid::Uuid;
 
+    use argon2::{PasswordHash, PasswordVerifier};
+
     use super::{
-        auth_file_path, authenticate_local, check_password, clean_display_name, clean_email, clean_optional,
-        load_local_auth, require_remaining_admin, update_local_password, write_local_auth, LocalAuthFile,
-        LocalCredential, UserRole, SEED_PASSWORD, SEED_USERS,
+        auth_file_path, authenticate_local, bootstrap_file_path, check_password, clean_display_name, clean_email,
+        clean_optional, ensure_local_auth, load_local_auth, require_remaining_admin, retire_shared_seed,
+        update_local_password, write_local_auth, LocalAuthFile, LocalCredential, UserRole, RETIRED_MARKER_FILE,
+        RETIRED_SEED_PASSWORD, SEED_USERS,
     };
+    use crate::api::ErrorKind;
+    use crate::throttle::Policy;
     use crate::{paths::AppPaths, settings::AppSettings, state::AppState};
+
+    const ADMIN: &str = "naresh.nallamothu@tesseractesports.com";
+    const MEMBER: &str = "yash.patle@tesseractesports.com";
+
+    fn state_in(temp: &tempfile::TempDir, enforce_password_change: bool) -> Arc<AppState> {
+        let paths = AppPaths::create(temp.path()).unwrap();
+        let state = Arc::new(AppState::new(
+            Database::open_test().unwrap(),
+            paths,
+            AppSettings::default(),
+            "skwadmedia://".into(),
+            "test-machine",
+            temp.path().join("machine-settings.json"),
+        ));
+        state.set_enforce_password_change(enforce_password_change);
+        state
+    }
+
+    fn hashed(password: &str) -> String {
+        let salt = SaltString::encode_b64(Uuid::new_v4().as_bytes()).unwrap();
+        Argon2::default()
+            .hash_password(password.as_bytes(), &salt)
+            .unwrap()
+            .to_string()
+    }
+
+    fn account(email: &str, password: &str, role: UserRole, must_change_password: bool) -> LocalCredential {
+        LocalCredential {
+            id: Some(Uuid::new_v4().to_string()),
+            email: email.into(),
+            display_name: "Person".into(),
+            password_hash: hashed(password),
+            enabled: true,
+            must_change_password,
+            role,
+        }
+    }
+
+    /// Writes a credential file as an earlier build would have left it.
+    fn write_credentials(state: &AppState, users: Vec<LocalCredential>) {
+        write_local_auth(&auth_file_path(state), &LocalAuthFile { version: 1, users }).unwrap();
+    }
+
+    fn accepts(user: &LocalCredential, password: &str) -> bool {
+        let parsed = PasswordHash::new(&user.password_hash).unwrap();
+        Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok()
+    }
+
+    /// The email and password in the one-time administrator file, if there is one.
+    fn one_time_password(state: &AppState) -> Option<(String, String)> {
+        let text = std::fs::read_to_string(bootstrap_file_path(&auth_file_path(state))).ok()?;
+        let field = |name: &str| {
+            text.lines()
+                .find_map(|line| line.strip_prefix(name))
+                .map(|value| value.trim().to_owned())
+        };
+        Some((field("email:")?, field("password:")?))
+    }
 
     #[test]
     fn optional_profile_fields_are_trimmed() {
@@ -1401,15 +1699,7 @@ mod tests {
     #[test]
     fn a_missing_credential_file_is_seeded_with_the_team_roster() {
         let temp = tempfile::tempdir().unwrap();
-        let paths = AppPaths::create(temp.path()).unwrap();
-        let state = Arc::new(AppState::new(
-            Database::open_test().unwrap(),
-            paths,
-            AppSettings::default(),
-            "skwadmedia://".into(),
-            "test-machine",
-            temp.path().join("machine-settings.json"),
-        ));
+        let state = state_in(&temp, false);
 
         let auth = load_local_auth(&state).unwrap();
         assert_eq!(auth.users.len(), SEED_USERS.len());
@@ -1420,64 +1710,231 @@ mod tests {
             .filter(|user| user.role == UserRole::Admin)
             .map(|user| user.email.as_str())
             .collect();
-        assert_eq!(admins, ["naresh.nallamothu@tesseractesports.com"]);
+        assert_eq!(admins, [ADMIN]);
 
-        // The seeded password signs in, and no first-change prompt follows it.
-        let account = authenticate_local(&state, "NARESH.NALLAMOTHU@tesseractesports.com", SEED_PASSWORD).unwrap();
+        // The administrator gets in with the password written beside the
+        // credential file, and that password opens nothing else.
+        let (email, password) = one_time_password(&state).expect("a one-time administrator password");
+        assert_eq!(email, ADMIN);
+        let account = authenticate_local(&state, "NARESH.NALLAMOTHU@tesseractesports.com", &password).unwrap();
         assert_eq!(account.role, UserRole::Admin);
-        assert!(authenticate_local(&state, "yash.patle@tesseractesports.com", SEED_PASSWORD).is_ok());
-        assert!(authenticate_local(&state, "yash.patle@tesseractesports.com", "wrong").is_err());
+        assert!(authenticate_local(&state, MEMBER, &password).is_err());
+    }
+
+    #[test]
+    fn no_seeded_account_accepts_the_retired_shared_password() {
+        for enforce in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let state = state_in(&temp, enforce);
+            let auth = load_local_auth(&state).unwrap();
+            let (_, one_time) = one_time_password(&state).unwrap();
+            for user in &auth.users {
+                assert!(
+                    !accepts(user, RETIRED_SEED_PASSWORD),
+                    "{} still accepts the retired password (enforce={enforce})",
+                    user.email
+                );
+                // No two accounts share a password either: the one the
+                // administrator was given opens only the administrator.
+                assert_eq!(accepts(user, &one_time), user.role == UserRole::Admin, "{}", user.email);
+                assert_eq!(user.must_change_password, enforce);
+            }
+        }
+    }
+
+    #[test]
+    fn every_fresh_credential_file_gets_its_own_administrator_password() {
+        let first = tempfile::tempdir().unwrap();
+        let second = tempfile::tempdir().unwrap();
+        let first_state = state_in(&first, true);
+        let second_state = state_in(&second, true);
+        load_local_auth(&first_state).unwrap();
+        load_local_auth(&second_state).unwrap();
+        let (_, a) = one_time_password(&first_state).unwrap();
+        let (_, b) = one_time_password(&second_state).unwrap();
+        assert_ne!(a, b);
+        assert!(a.chars().filter(char::is_ascii_hexdigit).count() >= 32, "122 bits, as hex");
+    }
+
+    #[test]
+    fn the_one_time_password_file_goes_when_the_administrator_chooses_a_password() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_in(&temp, true);
+        load_local_auth(&state).unwrap();
+        let file = bootstrap_file_path(&auth_file_path(&state));
+        assert!(file.exists());
+
+        // Somebody else's password changing is not a reason to remove it.
+        update_local_password(&state, MEMBER, "a-members-own-password").unwrap();
+        assert!(file.exists());
+
+        update_local_password(&state, ADMIN, "the-admins-own-password").unwrap();
+        assert!(!file.exists());
+        assert!(authenticate_local(&state, ADMIN, "the-admins-own-password").is_ok());
     }
 
     #[test]
     fn a_credential_file_without_an_administrator_adopts_the_roster_once() {
         let temp = tempfile::tempdir().unwrap();
-        let paths = AppPaths::create(temp.path()).unwrap();
-        let auth_dir = paths.root.join("auth");
-        std::fs::create_dir_all(&auth_dir).unwrap();
-        let salt = SaltString::encode_b64(Uuid::new_v4().as_bytes()).unwrap();
-        let hash = Argon2::default()
-            .hash_password(b"their-own-password", &salt)
-            .unwrap()
-            .to_string();
-        let document = LocalAuthFile {
-            version: 1,
-            users: vec![LocalCredential {
-                id: Some("local-test-user".into()),
-                email: "yash.patle@tesseractesports.com".into(),
-                display_name: "Yash Patle".into(),
-                password_hash: hash,
-                enabled: true,
-                must_change_password: true,
-                role: UserRole::Member,
-            }],
-        };
-        std::fs::write(
-            auth_dir.join("credentials.json"),
-            serde_json::to_vec_pretty(&document).unwrap(),
-        )
-        .unwrap();
-        let state = Arc::new(AppState::new(
-            Database::open_test().unwrap(),
-            paths,
-            AppSettings::default(),
-            "skwadmedia://".into(),
-            "test-machine",
-            temp.path().join("machine-settings.json"),
-        ));
+        let state = state_in(&temp, false);
+        write_credentials(
+            &state,
+            vec![account(MEMBER, "their-own-password", UserRole::Member, true)],
+        );
 
         let auth = load_local_auth(&state).unwrap();
         assert_eq!(auth.users.len(), SEED_USERS.len());
         // The account that was already there keeps its own password.
-        assert!(authenticate_local(&state, "yash.patle@tesseractesports.com", "their-own-password").is_ok());
-        assert!(authenticate_local(&state, "naresh.nallamothu@tesseractesports.com", SEED_PASSWORD).is_ok());
+        assert!(authenticate_local(&state, MEMBER, "their-own-password").is_ok());
+        // The administrator this added is not on the retired password; it is
+        // on the one written beside the credential file.
+        assert!(authenticate_local(&state, ADMIN, RETIRED_SEED_PASSWORD).is_err());
+        let (email, password) = one_time_password(&state).unwrap();
+        assert_eq!(email, ADMIN);
+        assert!(authenticate_local(&state, ADMIN, &password).is_ok());
 
         // An administrator removing somebody sticks: the roster is not re-adopted.
         let mut auth = load_local_auth(&state).unwrap();
-        auth.users
-            .retain(|user| !user.email.eq_ignore_ascii_case("yash.patle@tesseractesports.com"));
+        auth.users.retain(|user| !user.email.eq_ignore_ascii_case(MEMBER));
         write_local_auth(&auth_file_path(&state), &auth).unwrap();
         assert_eq!(load_local_auth(&state).unwrap().users.len(), SEED_USERS.len() - 1);
+    }
+
+    #[test]
+    fn the_server_locks_accounts_an_older_build_left_on_the_shared_password() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_in(&temp, true);
+        write_credentials(
+            &state,
+            vec![
+                account(ADMIN, RETIRED_SEED_PASSWORD, UserRole::Admin, true),
+                account(MEMBER, RETIRED_SEED_PASSWORD, UserRole::Member, false),
+                account("claimed@example.com", "their-own-password", UserRole::Member, false),
+            ],
+        );
+        let path = auth_file_path(&state);
+
+        assert_eq!(retire_shared_seed(&path).unwrap(), 2);
+
+        let auth = load_local_auth(&state).unwrap();
+        for email in [ADMIN, MEMBER] {
+            let user = auth.users.iter().find(|user| user.email == email).unwrap();
+            assert!(!accepts(user, RETIRED_SEED_PASSWORD), "{email} is still on the shared password");
+            assert!(user.must_change_password);
+        }
+        // Whoever chose their own password is left exactly as they were.
+        assert!(authenticate_local(&state, "claimed@example.com", "their-own-password").is_ok());
+        // The only administrator was locked, so one gets a way back in.
+        let (email, password) = one_time_password(&state).unwrap();
+        assert_eq!(email, ADMIN);
+        assert!(authenticate_local(&state, ADMIN, &password).is_ok());
+        assert!(authenticate_local(&state, MEMBER, &password).is_err());
+
+        // Once per file: a second start does nothing.
+        assert!(path.with_file_name(RETIRED_MARKER_FILE).exists());
+        assert_eq!(retire_shared_seed(&path).unwrap(), 0);
+    }
+
+    #[test]
+    fn locking_a_shared_password_administrator_writes_no_password_when_another_can_sign_in() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_in(&temp, true);
+        write_credentials(
+            &state,
+            vec![
+                account(ADMIN, RETIRED_SEED_PASSWORD, UserRole::Admin, true),
+                account("owner@example.com", "the-owners-password", UserRole::Admin, false),
+            ],
+        );
+        let path = auth_file_path(&state);
+
+        assert_eq!(retire_shared_seed(&path).unwrap(), 1);
+        assert!(one_time_password(&state).is_none());
+        assert!(authenticate_local(&state, "owner@example.com", "the-owners-password").is_ok());
+        assert!(authenticate_local(&state, ADMIN, RETIRED_SEED_PASSWORD).is_err());
+    }
+
+    #[test]
+    fn start_up_retires_the_shared_password_on_the_server_and_not_on_the_desktop() {
+        for (enforce, still_works) in [(true, false), (false, true)] {
+            let temp = tempfile::tempdir().unwrap();
+            let state = state_in(&temp, enforce);
+            write_credentials(
+                &state,
+                vec![
+                    account(ADMIN, "the-admins-own-password", UserRole::Admin, false),
+                    account(MEMBER, RETIRED_SEED_PASSWORD, UserRole::Member, false),
+                ],
+            );
+
+            ensure_local_auth(&state);
+
+            assert_eq!(
+                authenticate_local(&state, MEMBER, RETIRED_SEED_PASSWORD).is_ok(),
+                still_works,
+                "enforce={enforce}"
+            );
+        }
+    }
+
+    #[test]
+    fn repeated_wrong_passwords_lock_the_account_for_a_while() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_in(&temp, true);
+        write_credentials(
+            &state,
+            vec![
+                account("person@example.com", "the-right-password", UserRole::Admin, false),
+                account("other@example.com", "another-password", UserRole::Member, false),
+            ],
+        );
+
+        for attempt in 0..Policy::SIGN_IN.max_failures {
+            let error = authenticate_local(&state, "person@example.com", "a-wrong-guess").unwrap_err();
+            assert_eq!(error.kind, ErrorKind::BadRequest, "attempt {attempt} is refused, not yet limited");
+        }
+        // Locked: even the right password is refused, in any spelling of the email.
+        for email in ["person@example.com", " PERSON@Example.com "] {
+            let error = authenticate_local(&state, email, "the-right-password").unwrap_err();
+            assert_eq!(error.kind, ErrorKind::TooManyRequests);
+            assert!(error.message.contains("try again in 5 minutes"), "{}", error.message);
+        }
+        // Nobody else is affected.
+        assert!(authenticate_local(&state, "other@example.com", "another-password").is_ok());
+    }
+
+    #[test]
+    fn a_correct_password_starts_the_count_again() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_in(&temp, true);
+        write_credentials(
+            &state,
+            vec![account("person@example.com", "the-right-password", UserRole::Admin, false)],
+        );
+
+        for _ in 0..2 {
+            for _ in 0..Policy::SIGN_IN.max_failures - 1 {
+                assert!(authenticate_local(&state, "person@example.com", "a-wrong-guess").is_err());
+            }
+            assert!(authenticate_local(&state, "person@example.com", "the-right-password").is_ok());
+        }
+    }
+
+    #[test]
+    fn guessing_at_an_email_that_has_no_account_is_limited_too() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state_in(&temp, true);
+        write_credentials(
+            &state,
+            vec![account("person@example.com", "the-right-password", UserRole::Admin, false)],
+        );
+
+        for _ in 0..Policy::SIGN_IN.max_failures {
+            let error = authenticate_local(&state, "nobody@example.com", "a-guess").unwrap_err();
+            assert_eq!(error.kind, ErrorKind::BadRequest);
+        }
+        let error = authenticate_local(&state, "nobody@example.com", "a-guess").unwrap_err();
+        assert_eq!(error.kind, ErrorKind::TooManyRequests);
     }
 
     #[test]
@@ -1513,7 +1970,7 @@ mod tests {
         assert!(clean_email("person.example.com").is_err());
         assert!(clean_display_name("  ").is_err());
         assert!(check_password("12345").is_err());
-        assert!(check_password("Tess@123").is_ok());
+        assert!(check_password("123456").is_ok());
     }
 
     #[test]

@@ -40,6 +40,8 @@ pub enum ErrorKind {
     /// Signed in, but not allowed to do this.
     Forbidden,
     NotFound,
+    /// Too many attempts; the caller should wait before trying again.
+    TooManyRequests,
     /// Ours to fix.
     Internal,
 }
@@ -87,6 +89,10 @@ impl ApiError {
 
     pub fn not_found(message: impl Into<String>) -> Self {
         Self::new(ErrorKind::NotFound, message)
+    }
+
+    pub fn too_many_requests(message: impl Into<String>) -> Self {
+        Self::new(ErrorKind::TooManyRequests, message)
     }
 
     pub fn internal(message: impl Into<String>) -> Self {

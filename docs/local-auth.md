@@ -16,32 +16,49 @@ path. The file must be readable for login and writable when an administrator
 changes an account. See [the shared library](shared-library.md) for pointing a
 whole team at one folder.
 
-## Testing build: shared password, no forced change
+## First sign-in: no shared password
 
-While the team tests this build:
+No account starts on a password that anybody else knows. An earlier build gave
+every seeded account the same password, which is in this repository's history;
+nothing accepts it any more.
 
-- The first launch on a machine with no credential file writes the team roster
-  and gives every account the password `Tess@123`.
+- The first launch with no credential file writes the team roster. Every
+  account gets its own random password, which is thrown away, so the account
+  exists but cannot be signed in to yet.
+- The one exception is the first administrator. Its password is written once
+  to `first-admin-password.txt`, next to `credentials.json`. Whoever runs the
+  app or the server reads it there. The file is deleted when that account's
+  password changes.
+- The administrator then gives each person a password with **Reset password**
+  in the Users panel. Each one is generated for that account only.
 - A credential file from an older build that has no administrator adopts the
-  same roster once, adding the missing accounts without touching the passwords
-  of accounts that are already there. After that the admin panel owns the file:
-  an account an administrator removes stays removed.
-- Nobody is asked to change their password on first sign-in.
+  roster once, adding the missing accounts the same way and without touching
+  the passwords of accounts that are already there. After that the admin panel
+  owns the file: an account an administrator removes stays removed.
 
-Both behaviours are the constants at the top of
-`apps/desktop/src-tauri/src/catalogue.rs`:
+On the server every seeded, new or reset account must choose its own password
+at first sign-in (`mustChangePassword: true`). The desktop app does not ask.
+That switch is `AppState::set_enforce_password_change`, which the server turns
+on at start-up.
 
-```rust
-const ENFORCE_PASSWORD_CHANGE: bool = false;
-const SEED_PASSWORD: &str = "Tess@123";
-const SEED_USERS: &[(&str, &str, UserRole)] = &[ … ];
-```
+### A credential file from the shared-password build
 
-Setting `ENFORCE_PASSWORD_CHANGE` back to `true` restores the original flow:
-new and reset accounts get `mustChangePassword: true`, and after a successful
-sign-in SKWAD requires a different password of at least 6 characters before
-letting the account in. Nothing else has to change — the sign-in screen still
-carries the change-password step.
+When the server starts on a credential file written by that build, it locks
+every account still on the old shared password by giving it a random one. If
+that leaves no administrator who can sign in, the first locked administrator
+gets a `first-admin-password.txt` as above. Accounts whose owners chose their
+own password are not touched. This happens once per file; a
+`.shared-seed-retired` file beside the credentials records it. The desktop app
+leaves an existing file as it is.
+
+### Wrong passwords
+
+Five wrong passwords for one account within ten minutes lock that account for
+five minutes, then ten, twenty, forty and at most sixty for each repeat. A
+correct password clears the count. The limit is per account, so someone who
+knows an email address can keep that account locked by guessing; the first
+lock is short for that reason. The count is kept in memory and starts again
+when the app or server restarts.
 
 ## Roles and the admin panel
 
@@ -49,7 +66,7 @@ Every account is an `admin` or a `member`. Administrators get a **Users** panel
 (Settings → Users in the project workspace, or the Users item in the classic
 sidebar) and can:
 
-- add an account, with a password of their choice or the shared testing one,
+- add an account, with a temporary password generated for that account,
 - rename an account, change its role, enable or disable it,
 - reset any account's password,
 - remove an account.

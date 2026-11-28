@@ -46,6 +46,11 @@ impl Harness {
     fn state(&self) -> &skwad_server::ServerState {
         self.state.as_ref().expect("still alive")
     }
+
+    /// The one media root the server was started with.
+    fn media_root(&self) -> &std::path::Path {
+        self._dir.path()
+    }
 }
 
 fn harness() -> Harness {
@@ -685,4 +690,249 @@ async fn a_worker_machine_claims_computes_and_delivers_through_the_work_routes()
         .await
         .unwrap();
     assert_eq!(after.status(), StatusCode::UNAUTHORIZED);
+}
+
+// --- the three audit findings ----------------------------------------------------
+
+const SEED_ADMIN: &str = "naresh.nallamothu@tesseractesports.com";
+const SEED_MEMBER: &str = "yash.patle@tesseractesports.com";
+/// Public: it is in this repository's history. Nothing may accept it.
+const RETIRED_SEED_PASSWORD: &str = "Tess@123";
+
+fn add_user(h: &Harness, email: &str, password: &str, role: skwad_app_core::api::UserRole) {
+    let auth_path = h.state().auth_dir.join("credentials.json");
+    skwad_app_core::api::catalogue::upsert_user(&auth_path, email, "Person", password, role).unwrap();
+}
+
+async fn sign_in(h: &Harness, email: &str, password: &str) -> axum::response::Response {
+    h.app
+        .clone()
+        .oneshot(invoke(
+            "sign_in_skwad",
+            serde_json::json!({ "email": email, "password": password }),
+            None,
+        ))
+        .await
+        .unwrap()
+}
+
+async fn token_for(h: &Harness, email: &str, password: &str) -> String {
+    let response = sign_in(h, email, password).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response
+        .headers()
+        .get(auth::SESSION_HEADER)
+        .expect("a session")
+        .to_str()
+        .unwrap()
+        .to_string()
+}
+
+/// Finding 1. What the audit did against a running server: sign in to an
+/// account nobody has claimed with the password every seeded account shared,
+/// set a new password for it, and come away with its session.
+#[tokio::test]
+async fn an_unclaimed_account_cannot_be_taken_over_with_the_old_shared_password() {
+    let h = harness();
+
+    for email in [SEED_ADMIN, SEED_MEMBER] {
+        let response = sign_in(&h, email, RETIRED_SEED_PASSWORD).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{email}");
+        assert!(response.headers().get(auth::SESSION_HEADER).is_none());
+
+        let claim = h
+            .app
+            .clone()
+            .oneshot(invoke(
+                "change_initial_password",
+                serde_json::json!({
+                    "email": email,
+                    "currentPassword": RETIRED_SEED_PASSWORD,
+                    "newPassword": "chosen-by-a-stranger",
+                }),
+                None,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(claim.status(), StatusCode::BAD_REQUEST, "{email}");
+        assert!(claim.headers().get(auth::SESSION_HEADER).is_none());
+        assert!(claim.headers().get(header::SET_COOKIE).is_none());
+
+        // And the stranger's password did not take.
+        let after = sign_in(&h, email, "chosen-by-a-stranger").await;
+        assert_eq!(after.status(), StatusCode::BAD_REQUEST, "{email}");
+    }
+}
+
+/// Finding 1, the other half: the person who runs the server can still get
+/// in, with a password that exists only in a file beside the credentials.
+#[tokio::test]
+async fn the_first_administrator_gets_in_with_the_one_time_password_file() {
+    let h = harness();
+    let file = h.state().auth_dir.join("first-admin-password.txt");
+    let text = std::fs::read_to_string(&file).expect("the one-time password file");
+    let field = |name: &str| {
+        text.lines()
+            .find_map(|line| line.strip_prefix(name))
+            .map(|value| value.trim().to_string())
+            .unwrap()
+    };
+    assert_eq!(field("email:"), SEED_ADMIN);
+    let one_time = field("password:");
+    assert_ne!(one_time, RETIRED_SEED_PASSWORD);
+
+    // It is a temporary password: no session until it has been replaced.
+    let first = sign_in(&h, SEED_ADMIN, &one_time).await;
+    assert_eq!(first.status(), StatusCode::OK);
+    assert!(first.headers().get(auth::SESSION_HEADER).is_none());
+    assert_eq!(body_json(first).await["passwordChangeRequired"], true);
+
+    // It opens the administrator and nobody else.
+    assert_eq!(sign_in(&h, SEED_MEMBER, &one_time).await.status(), StatusCode::BAD_REQUEST);
+
+    let claimed = h
+        .app
+        .clone()
+        .oneshot(invoke(
+            "change_initial_password",
+            serde_json::json!({
+                "email": SEED_ADMIN,
+                "currentPassword": one_time,
+                "newPassword": "the-admins-own-password",
+            }),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(claimed.status(), StatusCode::OK);
+    let token = claimed.headers().get(auth::SESSION_HEADER).unwrap().to_str().unwrap().to_string();
+    assert!(!file.exists(), "the one-time password file outlived its password");
+
+    // A new account has to be given a password; there is no default one.
+    let no_password = h
+        .app
+        .clone()
+        .oneshot(invoke(
+            "create_local_user",
+            serde_json::json!({ "user": {
+                "email": "new@example.com", "displayName": "New", "role": "member", "password": null
+            } }),
+            Some(&token),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(no_password.status(), StatusCode::BAD_REQUEST);
+    assert!(body_json(no_password).await["message"].as_str().unwrap().contains("temporary password"));
+
+    let created = h
+        .app
+        .clone()
+        .oneshot(invoke(
+            "create_local_user",
+            serde_json::json!({ "user": {
+                "email": "new@example.com", "displayName": "New", "role": "member", "password": "handed-over-once"
+            } }),
+            Some(&token),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::OK);
+    assert_eq!(sign_in(&h, "new@example.com", RETIRED_SEED_PASSWORD).await.status(), StatusCode::BAD_REQUEST);
+}
+
+/// Finding 2.
+#[tokio::test]
+async fn wrong_passwords_are_cut_off_after_a_few_tries() {
+    let h = harness();
+    add_user(&h, "editor@example.com", "correct horse battery", skwad_app_core::api::UserRole::Member);
+    add_user(&h, "other@example.com", "another password", skwad_app_core::api::UserRole::Member);
+
+    let limit = skwad_app_core::throttle::Policy::SIGN_IN.max_failures;
+    for attempt in 0..limit {
+        let wrong = sign_in(&h, "editor@example.com", &format!("guess-{attempt}")).await;
+        assert_eq!(wrong.status(), StatusCode::BAD_REQUEST, "attempt {attempt}");
+    }
+
+    // Now even the right password is refused, by either door that checks one.
+    let locked = sign_in(&h, "editor@example.com", "correct horse battery").await;
+    assert_eq!(locked.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(locked.headers().get(auth::SESSION_HEADER).is_none());
+    assert!(body_json(locked).await["message"].as_str().unwrap().contains("try again in"));
+
+    let by_change = h
+        .app
+        .clone()
+        .oneshot(invoke(
+            "change_initial_password",
+            serde_json::json!({
+                "email": "Editor@Example.com",
+                "currentPassword": "correct horse battery",
+                "newPassword": "something-else-entirely",
+            }),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(by_change.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    // Somebody else signing in is not affected.
+    assert_eq!(sign_in(&h, "other@example.com", "another password").await.status(), StatusCode::OK);
+}
+
+/// Finding 3. The media roots confine the command, not only the picker.
+#[tokio::test]
+async fn a_shoot_cannot_be_made_from_a_folder_outside_the_media_roots() {
+    let h = harness();
+    add_user(&h, "editor@example.com", "correct horse battery", skwad_app_core::api::UserRole::Member);
+    let token = token_for(&h, "editor@example.com", "correct horse battery").await;
+
+    let inside = h.media_root().join("shoots").join("day-1");
+    std::fs::create_dir_all(&inside).unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    std::fs::write(elsewhere.path().join("roster.csv"), "name,team\nA,B\n").unwrap();
+
+    let create = |source: String| {
+        invoke(
+            "create_shoot",
+            serde_json::json!({ "name": "Day 1", "sourcePath": source }),
+            Some(&token),
+        )
+    };
+
+    let outside = h.app.clone().oneshot(create(elsewhere.path().to_string_lossy().into_owned())).await.unwrap();
+    assert_eq!(outside.status(), StatusCode::FORBIDDEN);
+
+    // Out of the root by `..`, whatever is on the other side.
+    let escape = inside.join("..").join("..").join("..");
+    let climbed = h.app.clone().oneshot(create(escape.to_string_lossy().into_owned())).await.unwrap();
+    assert_eq!(climbed.status(), StatusCode::FORBIDDEN);
+
+    let shoots = h
+        .app
+        .clone()
+        .oneshot(invoke("list_shoots", serde_json::Value::Null, Some(&token)))
+        .await
+        .unwrap();
+    assert_eq!(body_json(shoots).await, serde_json::json!([]), "a refused shoot was created anyway");
+
+    // The same goes for the other commands that read a path they are given.
+    let roster = h
+        .app
+        .clone()
+        .oneshot(invoke(
+            "preview_roster_file",
+            serde_json::json!({ "path": elsewhere.path().join("roster.csv").to_string_lossy() }),
+            Some(&token),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(roster.status(), StatusCode::FORBIDDEN);
+
+    // Inside the root it works, and the shoot records the plain spelling.
+    let roundabout = inside.join("..").join("day-1");
+    let made = h.app.clone().oneshot(create(roundabout.to_string_lossy().into_owned())).await.unwrap();
+    assert_eq!(made.status(), StatusCode::OK);
+    let shoot = body_json(made).await;
+    let recorded = shoot["sourcePath"].as_str().unwrap();
+    assert!(recorded.ends_with("day-1") && !recorded.contains(".."), "{recorded}");
 }

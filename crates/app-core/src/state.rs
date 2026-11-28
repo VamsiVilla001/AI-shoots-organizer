@@ -15,6 +15,7 @@ use zeroize::Zeroizing;
 
 use crate::paths::AppPaths;
 use crate::settings::AppSettings;
+use crate::throttle::{AttemptLimiter, Policy};
 
 /// A `.skwad` catalogue somebody opened in this process, kept decrypted in
 /// memory for as long as it is being browsed. Keyed by the front end — the
@@ -95,6 +96,8 @@ pub struct AppState {
     /// the testing posture it always had — and turned on by the server, where
     /// a seeded shared password on a LAN listener would be a security bug.
     enforce_password_change: AtomicBool,
+    /// Wrong-password counter for sign-in, per account.
+    pub sign_in_limiter: AttemptLimiter,
     scheduler: Mutex<Scheduler>,
     shutdown: Arc<AtomicBool>,
     pub loaded_catalogues: Mutex<HashMap<String, LoadedCatalogue>>,
@@ -144,6 +147,7 @@ impl AppState {
             blockages: Mutex::new(HashMap::new()),
             paused: AtomicBool::new(false),
             enforce_password_change: AtomicBool::new(false),
+            sign_in_limiter: AttemptLimiter::new(Policy::SIGN_IN),
             scheduler: Mutex::new(Scheduler::default()),
             shutdown: Arc::new(AtomicBool::new(false)),
             loaded_catalogues: Mutex::new(HashMap::new()),

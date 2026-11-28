@@ -68,8 +68,10 @@ npm run dev
 npm run build
 ```
 
-The first launch seeds the team roster; everyone signs in with the shared
-testing password and administrators manage accounts in Settings → Users. See
+The first launch seeds the team roster and writes a one-time administrator
+password to `first-admin-password.txt` beside the credential file. No account
+has a shared or default password; administrators give each person their own in
+Settings → Users. See
 [local authentication](docs/local-auth.md) for the roster, roles and the
 no-echo credential tool that provisions accounts from the command line.
 
