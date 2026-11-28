@@ -117,7 +117,7 @@ function ExportBody({ shootId, initialGroupIds }: { shootId: number; initialGrou
       <div className="settings-grid">
         <div className="card">
           <h2>Destination</h2>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
             <input
               style={{ flex: 1 }}
               value={destination}
@@ -306,7 +306,7 @@ function ExportBody({ shootId, initialGroupIds }: { shootId: number; initialGrou
           )}
 
           <h2 style={{ marginTop: 8 }}>Summary</h2>
-          {error && <div style={{ color: 'var(--error)', fontSize: 13 }}>{error}</div>}
+          {error && <div style={{ color: 'var(--danger)', fontSize: 13 }}>{error}</div>}
           {preview && !error && (
             <>
               <div className="hint">
@@ -348,7 +348,7 @@ function ExportBody({ shootId, initialGroupIds }: { shootId: number; initialGrou
               </button>
             </div>
           )}
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
             <button
               className="primary"
               disabled={!preview || preview.fileCount === 0 || busy || !!error}
@@ -374,7 +374,7 @@ function ExportBody({ shootId, initialGroupIds }: { shootId: number; initialGrou
                   <div className="sub">
                     {formatCount(record.filesDone)} / {formatCount(record.filesTotal)} files ·{' '}
                     {formatBytes(record.bytesDone)}
-                    {record.error && <span style={{ color: 'var(--error)' }}> · {record.error}</span>}
+                    {record.error && <span style={{ color: 'var(--danger)' }}> · {record.error}</span>}
                   </div>
                 </div>
                 <span className={`badge ${record.status}`}>{record.status}</span>

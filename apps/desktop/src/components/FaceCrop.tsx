@@ -60,7 +60,7 @@ export function FaceCrop(props: { mediaId: number; bbox: BoundingBox; padding?: 
   return (
     <div
       className="crop"
-      style={{ position: 'relative', width: '100%', aspectRatio: '1', overflow: 'hidden', background: 'var(--bg-hover)' }}
+      style={{ position: 'relative', width: '100%', aspectRatio: '1', overflow: 'hidden', background: 'var(--secondary)' }}
     >
       <img
         src={src}

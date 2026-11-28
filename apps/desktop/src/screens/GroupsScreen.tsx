@@ -594,7 +594,7 @@ function NewGroupModal(props: {
           exports to {folderNameFor({ name: name.trim(), folderName: null })}/
         </div>
       )}
-      {error && <div style={{ color: 'var(--error)', fontSize: 13 }}>{error}</div>}
+      {error && <div style={{ color: 'var(--danger)', fontSize: 13 }}>{error}</div>}
       <div className="buttons">
         <button onClick={props.onClose}>Cancel</button>
         <button className="primary" disabled={!name.trim() || create.isPending} onClick={() => create.mutate()}>
@@ -679,9 +679,9 @@ function EditGroupModal(props: {
         Holds {formatCount(props.group.mediaCount)} file(s). Emptying or deleting a group changes
         nothing on disk — it only forgets the sorting.
       </div>
-      {error && <div style={{ color: 'var(--error)', fontSize: 13 }}>{error}</div>}
+      {error && <div style={{ color: 'var(--danger)', fontSize: 13 }}>{error}</div>}
       <div className="buttons" style={{ justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           <button
             className="danger"
             disabled={remove.isPending}
@@ -699,7 +699,7 @@ function EditGroupModal(props: {
             </button>
           )}
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           <button onClick={props.onClose}>Cancel</button>
           <button className="primary" disabled={save.isPending} onClick={() => save.mutate()}>
             {save.isPending ? 'Saving…' : 'Save'}

@@ -242,7 +242,7 @@ function AssignModal(props: { faceIds: number[]; onDone: () => void; onClose: ()
       <div className="hint">
         Assignments count as confirmed and become library samples, improving future recognition.
       </div>
-      {error && <div style={{ color: 'var(--error)', fontSize: 13 }}>{error}</div>}
+      {error && <div style={{ color: 'var(--danger)', fontSize: 13 }}>{error}</div>}
       <div className="buttons">
         <button onClick={props.onClose}>Cancel</button>
         <button className="primary" disabled={!name.trim() || assign.isPending} onClick={() => assign.mutate()}>

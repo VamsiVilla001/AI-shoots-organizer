@@ -123,7 +123,7 @@ export function FaceTagger(props: {
         {people.data?.map((person) => <option key={person.id} value={person.name} />)}
       </datalist>
 
-      {error && <div style={{ color: 'var(--error)', fontSize: 12 }}>{error}</div>}
+      {error && <div style={{ color: 'var(--danger)', fontSize: 12 }}>{error}</div>}
 
       <div className="face-tagger-actions">
         <button

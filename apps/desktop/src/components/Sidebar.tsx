@@ -52,10 +52,10 @@ export function Sidebar() {
           >
             <span>{item.label}</span>
             {item.id === 'review' && unknown !== undefined && unknown > 0 && (
-              <span className="badge">{unknown}</span>
+              <span className="badge count">{unknown}</span>
             )}
             {item.id === 'groups' && (stats.data?.ungrouped ?? 0) > 0 && (
-              <span className="badge">{stats.data?.ungrouped}</span>
+              <span className="badge count">{stats.data?.ungrouped}</span>
             )}
           </button>
         ))}

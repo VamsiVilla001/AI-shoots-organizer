@@ -27,14 +27,14 @@ export function TaggedMedia({ onCollect }: { onCollect: (media: Media[]) => void
     <div className="pw-toolbar"><label className="pw-search"><span className="sr-only">Search tags</span><input type="search" placeholder="Search people or teams…" value={search} onChange={event => setSearch(event.target.value)} /></label><span>{people.data?.length ?? 0} tags</span></div>
     <p className="pw-help">People you name while reviewing media appear here automatically. Open a tag to find every recognised appearance and add selected media to collections.</p>
     {error && <p role="alert" className="pw-error">{error}</p>}
-    {people.isPending ? <p role="status" className="pw-loading">Loading tagged media…</p> : people.isError ? <div className="pw-empty"><h2>Couldn’t load tags</h2><button onClick={() => void people.refetch()}>Try again</button></div> : visible.length > 0 ? <div className="pw-tag-list">{visible.map(item => <div className="pw-tag-row" key={item.id}><button className="pw-tag-open" onClick={() => setPersonId(item.id)}><span><strong>{item.name}</strong><small>{item.team || 'No team'}</small></span><span>{item.mediaCount} files</span><span>{item.shootCount} collection{item.shootCount === 1 ? '' : 's'}</span></button><button disabled={addingId !== null || item.mediaCount === 0} onClick={async () => {
+    {people.isPending ? <p role="status" className="pw-loading">Loading tagged media…</p> : people.isError ? <div className="empty-state pw-empty"><h2>Couldn’t load tags</h2><button onClick={() => void people.refetch()}>Try again</button></div> : visible.length > 0 ? <div className="pw-tag-list">{visible.map(item => <div className="pw-tag-row" key={item.id}><button className="pw-tag-open" onClick={() => setPersonId(item.id)}><span><strong>{item.name}</strong><small>{item.team || 'No team'}</small></span><span>{item.mediaCount} files</span><span>{item.shootCount} collection{item.shootCount === 1 ? '' : 's'}</span></button><button disabled={addingId !== null || item.mediaCount === 0} onClick={async () => {
       setAddingId(item.id); setError('')
       try {
         const tagged = await loadTaggedMedia(item.id)
         if (tagged.length === 0) throw new Error('No tagged media is available for this person yet.')
         onCollect(tagged)
       } catch (caught) { setError(String(caught)) } finally { setAddingId(null) }
-    }}>{addingId === item.id ? 'Loading…' : 'Add to collection'}</button></div>)}</div> : <div className="pw-empty"><h2>{people.data?.length ? 'No matching tags' : 'No tagged media yet'}</h2><p>{people.data?.length ? 'Try another person or team name.' : 'Name a person from Identify & organise. Their recognised photos and videos will appear here.'}</p>{people.data?.length ? <button onClick={() => setSearch('')}>Clear search</button> : null}</div>}
+    }}>{addingId === item.id ? 'Loading…' : 'Add to collection'}</button></div>)}</div> : <div className="empty-state pw-empty"><h2>{people.data?.length ? 'No matching tags' : 'No tagged media yet'}</h2><p>{people.data?.length ? 'Try another person or team name.' : 'Name a person from Identify & organise. Their recognised photos and videos will appear here.'}</p>{people.data?.length ? <button onClick={() => setSearch('')}>Clear search</button> : null}</div>}
   </>
 }
 

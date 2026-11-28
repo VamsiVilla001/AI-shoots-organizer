@@ -26,7 +26,7 @@ export function ProjectWorkspace({ accountId, onClassic }: { accountId: string; 
       <div className="pw-brand"><img src="/logo/wordmark-dark-colour.svg" alt="SKWAD" /><span>Media organiser</span></div>
       <nav aria-label="Main navigation">
         <button aria-current={tab === 'collections' ? 'page' : undefined} onClick={() => setTab('collections')}>Collections</button>
-        <button aria-current={tab === 'processing' ? 'page' : undefined} onClick={process}>Media Processing{running > 0 && <span className="badge">{running}</span>}</button>
+        <button aria-current={tab === 'processing' ? 'page' : undefined} onClick={process}>Media Processing{running > 0 && <span className="badge count">{running}</span>}</button>
         <button aria-current={tab === 'settings' ? 'page' : undefined} onClick={() => setTab('settings')}>Settings</button>
       </nav>
       <div className="pw-sidebar-bottom">

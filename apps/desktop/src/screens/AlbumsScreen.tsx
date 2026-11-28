@@ -500,7 +500,7 @@ function NameClusterModal({ cluster, onClose }: { cluster: ClusterSummary; onClo
         <span>Team (optional)</span>
         <input value={team} onChange={(e) => setTeam(e.target.value)} placeholder="Gods Reign" />
       </label>
-      {error && <div style={{ color: 'var(--error)', fontSize: 13 }}>{error}</div>}
+      {error && <div style={{ color: 'var(--danger)', fontSize: 13 }}>{error}</div>}
       <div className="buttons">
         <button onClick={onClose}>Cancel</button>
         <button className="primary" disabled={!name.trim() || nameIt.isPending} onClick={() => nameIt.mutate()}>

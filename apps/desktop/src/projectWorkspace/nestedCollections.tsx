@@ -66,7 +66,7 @@ export function Collections({ projects, save, projectId, setProjectId, onProcess
         const roots = childrenOf(item, null)
         return <CollectionCard key={item.id} name={item.name} label={item.kind} mediaId={linked.find(group => group.coverMediaId !== null)?.coverMediaId} meta={`${roots.length} main collection${roots.length === 1 ? '' : 's'}`} detail="Local project" onOpen={() => openProject(item.id)} onContextMenu={event => { event.preventDefault(); setProjectMenu({ projectId: item.id, x: event.clientX, y: event.clientY }) }} />
       })}</div>
-      {projects.length === 0 && <div className="pw-empty"><span className="pw-eyebrow">A home for every event</span><h2>Start with a project</h2><p>A tournament, wedding, or anything you're working on.<br />Bring its collections together without moving your media.</p><button className="primary" onClick={() => setCreatingProject(true)}>Create your first project</button></div>}
+      {projects.length === 0 && <div className="empty-state pw-empty"><span className="pw-eyebrow">A home for every event</span><h2>Start with a project</h2><p>A tournament, wedding, or anything you're working on.<br />Bring its collections together without moving your media.</p><button className="primary" onClick={() => setCreatingProject(true)}>Create your first project</button></div>}
       {projects.length > 0 && !projects.some(item => matches(item.name, search)) && <NoMatches onClear={() => setSearch('')} />}
       <div className="pw-library-callout"><div><strong>Your media is always available</strong><p>Find a person, revisit processed files, or make another collection in Media Processing.</p></div><button onClick={onProcess}>Open media library</button></div>
     </>}
@@ -80,9 +80,9 @@ export function Collections({ projects, save, projectId, setProjectId, onProcess
         return <CollectionCard key={item.id} name={item.name} label={childCount > 0 ? 'Collection folder' : 'Collection'} mediaId={linked.find(group => group.coverMediaId !== null)?.coverMediaId} meta={`${fileCount} files`} detail={`${childCount} collection${childCount === 1 ? '' : 's'}`} onOpen={() => openCollection(item.id)} onContextMenu={event => { event.preventDefault(); setFolderMenu({ collectionId: item.id, x: event.clientX, y: event.clientY }) }} />
       })}</div></section>}
       {currentChildren.length > 0 && visibleChildren.length === 0 && <NoMatches onClear={() => setSearch('')} />}
-      {!collection && currentChildren.length === 0 && <div className="pw-empty"><h2>Ready for your first collection</h2><p>Select media or find a person in your library, then add their collection here.</p><div className="actions"><button onClick={() => setLinking(true)}>Add existing collection</button><button className="primary" onClick={onProcess}>Open media library</button></div></div>}
+      {!collection && currentChildren.length === 0 && <div className="empty-state pw-empty"><h2>Ready for your first collection</h2><p>Select media or find a person in your library, then add their collection here.</p><div className="actions"><button onClick={() => setLinking(true)}>Add existing collection</button><button className="primary" onClick={onProcess}>Open media library</button></div></div>}
       {collection && collection.sources.length > 0 && <section className={currentChildren.length > 0 ? 'pw-media-section' : undefined} aria-labelledby="collection-media"><h2 id="collection-media" className="pw-section-heading">Media in this collection</h2><CollectionMedia key={collection.id} collection={collection} onExport={source => { useUi.getState().openShoot(source.shootId, 'export'); setExportSource(source) }} /></section>}
-      {collection && collection.sources.length === 0 && currentChildren.length === 0 && <div className="pw-empty"><h2>This collection is empty</h2><p>Create a collection here, or add an existing collection from your processed media.</p><div className="actions"><button onClick={() => setLinking(true)}>Add existing</button><button className="primary" onClick={() => setCreatingCollection(true)}>New collection</button></div></div>}
+      {collection && collection.sources.length === 0 && currentChildren.length === 0 && <div className="empty-state pw-empty"><h2>This collection is empty</h2><p>Create a collection here, or add an existing collection from your processed media.</p><div className="actions"><button onClick={() => setLinking(true)}>Add existing</button><button className="primary" onClick={() => setCreatingCollection(true)}>New collection</button></div></div>}
       {collection && <CollectionOptions project={project} collection={collection} projects={projects} act={act} onRemoved={() => openCollection(collection.parentId)} />}
     </>}
 
@@ -197,7 +197,7 @@ function CollectionOptions({ project, collection, projects, act, onRemoved }: { 
 }
 
 function NoMatches({ onClear }: { onClear: () => void }) {
-  return <div className="pw-empty"><h2>No matching collections</h2><button onClick={onClear}>Clear search</button></div>
+  return <div className="empty-state pw-empty"><h2>No matching collections</h2><button onClick={onClear}>Clear search</button></div>
 }
 
 function childrenOf(project: Project, parentId: string | null) {
