@@ -10,8 +10,8 @@
 //! The same binary still runs in the foreground. [`try_run_as_service`] asks
 //! the SCM to dispatch; error 1063 means "you have no service controller",
 //! i.e. a human started it from a shell, and the caller runs normally.
-
-#![cfg(windows)]
+//!
+//! Windows only: `main.rs` declares the module under `#[cfg(windows)]`.
 
 use std::ffi::OsString;
 use std::sync::mpsc;

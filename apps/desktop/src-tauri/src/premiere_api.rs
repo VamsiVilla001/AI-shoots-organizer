@@ -1,5 +1,15 @@
 //! Localhost-only HTTP bridge for the Premiere Pro panel.
 //!
+//! The panel always talks to this bridge on its own PC. What answers behind
+//! it depends on the installation:
+//!
+//! * **Library:** this PC holds the library, and the bridge asks it directly.
+//! * **Client:** this PC is a client of a SKWAD server. The bridge asks the
+//!   server, as the person signed in on this PC (the webview reports their
+//!   session, see `client::set_bridge_session`), over the same pinned
+//!   connection as everything else (`relay.rs`). So an editor's panel works
+//!   on their own PC, and sees their own projects and sends.
+//!
 //! An external process — the Premiere Pro UXP panel — cannot reach the
 //! webview's `skwadmedia://` protocol or Tauri's IPC, so it needs an ordinary
 //! HTTP endpoint instead. This server exists for exactly that: it binds
@@ -25,12 +35,11 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::get;
 use axum::Router;
-use serde::Serialize;
-use skwad_database::repo::projects;
+use skwad_app_core::api::ErrorKind;
 use tower_http::cors::CorsLayer;
 
-use crate::export;
-use crate::state::{AppState, PremiereJob};
+use crate::relay::ServerLink;
+use crate::state::AppState;
 
 /// Fixed rather than OS-assigned: the UXP panel's manifest must allow-list an
 /// exact `domain:port` (its network sandbox doesn't reliably support a
@@ -43,88 +52,38 @@ const BRIDGE_PORT: u16 = 51823;
 /// Must match `BRIDGE_TOKEN` in apps/premiere-panel/main.js exactly.
 const BRIDGE_TOKEN: &str = "skwad-premiere-bridge-v1";
 
-/// One node in a Project's Collection tree — `parentId`/`sortOrder` are
-/// exactly what the app's own Collections screen uses to build folders and
-/// order them (`nestedCollections.tsx`'s `childrenOf`), so the panel can
-/// reproduce the same nested structure instead of a flat list.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct CollectionNode {
-    id: String,
-    name: String,
-    parent_id: Option<String>,
-    sort_order: i64,
-    media_count: usize,
+/// Who answers the panel's questions.
+#[derive(Clone)]
+pub enum Backend {
+    /// This PC holds the library.
+    Library(Arc<AppState>),
+    /// This PC is a client; the server holds the library.
+    Server(Arc<ServerLink>),
 }
 
-/// A Project the signed-in user can reach, with its full Collection tree.
-/// `accessRole`/`visibility`/`status`/`ownerEmail` are exactly what the app's
-/// Collections screen uses to sort projects into Personal / Shared with me /
-/// Organisation / Archived (`nestedCollections.tsx`'s `inView`) and to label
-/// them (`accessLabel`) — mirrored here so the panel can do the same.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ProjectSummary {
-    id: String,
-    name: String,
-    owner_email: String,
-    access_role: String,
-    visibility: String,
-    status: String,
-    collections: Vec<CollectionNode>,
-}
-
-/// `email` lets the panel show "Signed in as …" without needing to guess it
-/// from `accessRole == owner` on a project that might not exist yet.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ProjectsResponse {
-    email: String,
-    projects: Vec<ProjectSummary>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct CollectionFile {
-    path: String,
-    filename: String,
-    is_video: bool,
-}
-
-enum ApiError {
-    NotFound,
-    Internal(String),
-}
-
-impl From<skwad_database::DbError> for ApiError {
-    fn from(e: skwad_database::DbError) -> Self {
-        ApiError::Internal(e.to_string())
-    }
-}
-
-impl From<export::ExportRunError> for ApiError {
-    fn from(e: export::ExportRunError) -> Self {
-        ApiError::Internal(e.to_string())
-    }
-}
-
-impl From<crate::commands::CommandError> for ApiError {
-    fn from(e: crate::commands::CommandError) -> Self {
-        ApiError::Internal(e.message)
-    }
-}
-
-impl From<skwad_app_core::api::ApiError> for ApiError {
-    fn from(e: skwad_app_core::api::ApiError) -> Self {
-        ApiError::Internal(e.message)
-    }
-}
-
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
+impl Backend {
+    /// Runs one of the panel's three questions, wherever the library is.
+    async fn ask(
+        &self,
+        command: &'static str,
+        args: serde_json::Value,
+    ) -> Result<serde_json::Value, (StatusCode, String)> {
         match self {
-            ApiError::NotFound => (StatusCode::NOT_FOUND, "collection not found").into_response(),
-            ApiError::Internal(message) => (StatusCode::INTERNAL_SERVER_ERROR, message).into_response(),
+            Backend::Server(link) => link.invoke(command, args).await,
+            Backend::Library(state) => {
+                let ctx = crate::commands::headless_ctx(Arc::clone(state));
+                skwad_app_core::api::dispatch(&ctx, command, args).map_err(|error| {
+                    let status = match error.kind {
+                        ErrorKind::NotFound => StatusCode::NOT_FOUND,
+                        ErrorKind::Unauthorized => StatusCode::UNAUTHORIZED,
+                        ErrorKind::Forbidden => StatusCode::FORBIDDEN,
+                        ErrorKind::BadRequest => StatusCode::BAD_REQUEST,
+                        ErrorKind::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
+                        ErrorKind::Internal => StatusCode::INTERNAL_SERVER_ERROR,
+                    };
+                    (status, error.message)
+                })
+            }
         }
     }
 }
@@ -132,7 +91,7 @@ impl IntoResponse for ApiError {
 /// Starts the bridge on a background thread with its own single-threaded
 /// tokio runtime — the rest of the app has no async runtime today, and one
 /// listener doesn't warrant giving the whole desktop process one.
-pub fn start(state: Arc<AppState>) {
+pub fn start(backend: Backend) {
     std::thread::Builder::new()
         .name("skwad-premiere-bridge".into())
         .spawn(move || {
@@ -143,12 +102,12 @@ pub fn start(state: Arc<AppState>) {
                     return;
                 }
             };
-            runtime.block_on(serve(state));
+            runtime.block_on(serve(backend));
         })
         .expect("failed to spawn the Premiere bridge thread");
 }
 
-async fn serve(state: Arc<AppState>) {
+async fn serve(backend: Backend) {
     let listener = match tokio::net::TcpListener::bind(("127.0.0.1", BRIDGE_PORT)).await {
         Ok(listener) => listener,
         Err(e) => {
@@ -157,10 +116,12 @@ async fn serve(state: Arc<AppState>) {
         }
     };
     tracing::info!(port = BRIDGE_PORT, "Premiere bridge listening");
+    if let Err(e) = axum::serve(listener, router(backend)).await {
+        tracing::error!(error = %e, "Premiere bridge stopped");
+    }
+}
 
-    // Unauthenticated on purpose: a plain "is anything listening on this port"
-    // check the panel (or a person with a browser) can make before it has a
-    // token at all.
+fn router(backend: Backend) -> Router {
     let protected = Router::new()
         .route("/projects", get(list_projects))
         .route("/collections/{id}/media", get(collection_media))
@@ -172,15 +133,11 @@ async fn serve(state: Arc<AppState>) {
     // gates access. Restricting origins here would just break testing the
     // bridge from a plain browser page (see test-bridge.html) for no real
     // security gain.
-    let app = Router::new()
+    Router::new()
         .route("/health", get(health))
         .merge(protected)
         .layer(CorsLayer::permissive())
-        .with_state(state);
-
-    if let Err(e) = axum::serve(listener, app).await {
-        tracing::error!(error = %e, "Premiere bridge stopped");
-    }
+        .with_state(backend)
 }
 
 async fn health() -> &'static str {
@@ -199,73 +156,34 @@ async fn require_token(request: Request, next: Next) -> Response {
     next.run(request).await
 }
 
-/// Every Project the signed-in user can reach, each with its full Collection
-/// tree — same access rule as the `list_projects` Tauri command, and the same
-/// shape of data the app's own Collections screen navigates.
-async fn list_projects(State(state): State<Arc<AppState>>) -> Result<Json<ProjectsResponse>, ApiError> {
-    let (account_id, email, organisation) = skwad_app_core::api::catalogue::current_project_identity(&crate::commands::headless_ctx(Arc::clone(&state)))?;
-    let mut conn = state.db.conn()?;
-    let accessible = projects::list_accessible(&mut conn, &account_id, &email, organisation.as_deref())?;
-    drop(conn);
-
-    let mut out = Vec::new();
-    for project in accessible {
-        let mut collections = Vec::with_capacity(project.collections.len());
-        for collection in &project.collections {
-            let media_count = export::resolve_collection_files(&state.db, &collection.sources)?.len();
-            collections.push(CollectionNode {
-                id: collection.id.clone(),
-                name: collection.name.clone(),
-                parent_id: collection.parent_id.clone(),
-                sort_order: collection.sort_order,
-                media_count,
-            });
-        }
-        out.push(ProjectSummary {
-            id: project.id,
-            name: project.name,
-            owner_email: project.owner_email,
-            access_role: project.access_role,
-            visibility: project.visibility,
-            status: project.status,
-            collections,
-        });
+fn answer(outcome: Result<serde_json::Value, (StatusCode, String)>) -> Response {
+    match outcome {
+        Ok(value) => Json(value).into_response(),
+        Err((status, message)) => (status, message).into_response(),
     }
-    Ok(Json(ProjectsResponse { email, projects: out }))
 }
 
-/// Jobs queued by a "Send to Premiere" context-menu action in this app since
-/// the panel's last poll (see `state::AppState::enqueue_premiere_job`).
-async fn pending_jobs(State(state): State<Arc<AppState>>) -> Json<Vec<PremiereJob>> {
-    Json(state.drain_premiere_queue())
+/// Every project the signed-in person can reach, each with its whole
+/// collection tree (`premiere_projects`).
+async fn list_projects(State(backend): State<Backend>) -> Response {
+    answer(backend.ask("premiere_projects", serde_json::json!({})).await)
 }
 
-/// The files one Collection resolves to, for the panel to hand straight to
-/// Premiere's `importFiles`.
-async fn collection_media(
-    State(state): State<Arc<AppState>>,
-    RoutePath(collection_id): RoutePath<String>,
-) -> Result<Json<Vec<CollectionFile>>, ApiError> {
-    let (account_id, email, organisation) = skwad_app_core::api::catalogue::current_project_identity(&crate::commands::headless_ctx(Arc::clone(&state)))?;
-    let mut conn = state.db.conn()?;
-    let accessible = projects::list_accessible(&mut conn, &account_id, &email, organisation.as_deref())?;
-    drop(conn);
+/// The files one collection resolves to, for the panel to hand straight to
+/// Premiere's `importFiles` (`premiere_collection_media`).
+async fn collection_media(State(backend): State<Backend>, RoutePath(collection_id): RoutePath<String>) -> Response {
+    answer(
+        backend
+            .ask(
+                "premiere_collection_media",
+                serde_json::json!({ "collectionId": collection_id }),
+            )
+            .await,
+    )
+}
 
-    let collection = accessible
-        .into_iter()
-        .flat_map(|project| project.collections)
-        .find(|collection| collection.id == collection_id)
-        .ok_or(ApiError::NotFound)?;
-
-    let files = export::resolve_collection_files(&state.db, &collection.sources)?;
-    Ok(Json(
-        files
-            .into_iter()
-            .map(|file| CollectionFile {
-                path: file.path.display().to_string(),
-                filename: file.filename,
-                is_video: file.is_video,
-            })
-            .collect(),
-    ))
+/// This person's "Send to Premiere" jobs since the panel's last poll
+/// (`take_premiere_jobs`).
+async fn pending_jobs(State(backend): State<Backend>) -> Response {
+    answer(backend.ask("take_premiere_jobs", serde_json::json!({})).await)
 }

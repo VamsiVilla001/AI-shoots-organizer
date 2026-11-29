@@ -13,6 +13,7 @@ import type {
   EnrolResponse,
   MachineRosterEntry,
   MachineSettings,
+  ServerCertificate,
   WorkerStatus,
   AssetTag,
   TagAssetKind,
@@ -385,8 +386,16 @@ export const enrolMachine = (name: string, machineId: string) =>
 export const revokeMachine = (machineId: string) => call<boolean>('revoke_machine', { machineId })
 
 export const clientStatus = () => call<WorkerStatus>('client_status')
-/** Points this installation at a server; null returns it to a library of its own. Needs a restart. */
-export const setServerUrl = (url: string | null) => call<boolean>('set_server_url', { url })
+/**
+ * Points this installation at a server; null returns it to a library of its
+ * own. `certificatePin` is the fingerprint the person confirmed for a server
+ * whose certificate no public authority vouches for. Changing between client
+ * and library needs a restart; a running client uses a new address at once.
+ */
+export const setServerUrl = (url: string | null, certificatePin: string | null = null) =>
+  call<boolean>('set_server_url', { url, certificatePin })
+/** The certificate a server presents, fetched without trusting it. */
+export const checkServerCertificate = (url: string) => call<ServerCertificate>('check_server_certificate', { url })
 export const restartForClientChange = () => call<void>('restart_for_client_change')
 export const storeMachineEnrolment = (token: string, name: string) =>
   call<WorkerStatus>('store_machine_enrolment', { token, name })

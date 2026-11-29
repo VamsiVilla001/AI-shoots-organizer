@@ -18,6 +18,14 @@ import { listen } from '@tauri-apps/api/event'
 /** The API contract version this bundle speaks; the server checks it. */
 export const API_VERSION = 1
 
+/**
+ * What a folder is being picked for. A source is read from and must sit in
+ * the server's media roots; an output (an export destination) is written to
+ * and must sit in its output roots. The server checks a picked folder by the
+ * same rule its commands use.
+ */
+export type FolderPurpose = 'source' | 'output'
+
 /** One root the server lets clients browse for shoot folders. */
 export interface FsRoot {
   path: string
@@ -57,8 +65,8 @@ export interface Transport {
    * desktop window, which has the native dialog.
    */
   browse?: {
-    roots(): Promise<FsRoot[]>
-    list(path: string): Promise<FsListing>
+    roots(purpose?: FolderPurpose): Promise<FsRoot[]>
+    list(path: string, purpose?: FolderPurpose): Promise<FsListing>
   }
 }
 
@@ -122,6 +130,9 @@ const DESKTOP_ONLY: Record<string, string> = {
   network_paths: "Working out a folder's network address",
   client_status: 'Worker mode',
   set_server_url: 'Choosing a server',
+  check_server_certificate: "Checking a server's certificate",
+  client_relay: 'Choosing a server',
+  set_bridge_session: 'The Premiere panel',
   restart_for_client_change: 'Restarting the app',
   store_machine_enrolment: 'Worker mode',
   forget_machine_enrolment: 'Worker mode',
@@ -159,8 +170,18 @@ export function createTauriTransport(): Transport {
 // --- the HTTP transport -------------------------------------------------------
 
 export interface HttpConnection {
-  /** Origin of the server, without a trailing slash. Empty means same-origin. */
+  /**
+   * Where requests go, without a trailing slash. Empty means same-origin. In
+   * a desktop client this is the loopback relay that checks the server's
+   * certificate (`relay.rs`), not the server itself.
+   */
   baseUrl: string
+  /**
+   * The server's own address, when `baseUrl` is a relay in front of it. A
+   * saved session belongs to this, since the relay's address changes every
+   * launch.
+   */
+  server?: string
   /** The session token, once signed in. Sent as a bearer header. */
   token: string | null
   /**
@@ -182,6 +203,7 @@ export function loadConnection(): HttpConnection | null {
     if (typeof parsed.baseUrl !== 'string') return null
     return {
       baseUrl: parsed.baseUrl.replace(/\/+$/, ''),
+      server: typeof parsed.server === 'string' ? parsed.server : undefined,
       token: typeof parsed.token === 'string' ? parsed.token : null,
       tokenInUrl: parsed.tokenInUrl === true,
     }
@@ -268,6 +290,16 @@ export function createHttpTransport(initial: HttpConnection, local?: Transport):
     attached.clear()
   }
 
+  // The Premiere bridge asks the server as whoever is signed in here, so it
+  // is told when that changes. Only a desktop client has a bridge to tell.
+  const reportSession = () => {
+    if (!local) return
+    local.call('set_bridge_session', { token: connection.token }).catch(() => {
+      // The panel then asks the person to sign in; nothing else depends on it.
+    })
+  }
+  reportSession()
+
   const headersFor = (json: boolean) => {
     const headers: Record<string, string> = { 'X-Skwad-Api': String(API_VERSION) }
     if (json) headers['Content-Type'] = 'application/json'
@@ -318,12 +350,14 @@ export function createHttpTransport(initial: HttpConnection, local?: Transport):
       if (issued) {
         connection.token = issued
         saveConnection(connection)
+        reportSession()
         closeStream()
         ensureStream()
       }
       if (command === 'sign_out_skwad' || command === 'clear_authenticated_session') {
         connection.token = null
         saveConnection(connection)
+        reportSession()
         closeStream()
       }
 
@@ -334,8 +368,9 @@ export function createHttpTransport(initial: HttpConnection, local?: Transport):
     },
 
     browse: {
-      roots: () => getJson<FsRoot[]>('/api/fs/roots'),
-      list: (path: string) => getJson<FsListing>(`/api/fs/list?path=${encodeURIComponent(path)}`),
+      roots: (purpose: FolderPurpose = 'source') => getJson<FsRoot[]>(`/api/fs/roots?purpose=${purpose}`),
+      list: (path: string, purpose: FolderPurpose = 'source') =>
+        getJson<FsListing>(`/api/fs/list?path=${encodeURIComponent(path)}&purpose=${purpose}`),
     },
 
     async upload(name: string, bytes: Blob) {
@@ -430,7 +465,7 @@ export async function bootTransport(): Promise<Transport | null> {
     }
     if (startup?.kind === 'client' && startup.serverUrl) {
       try {
-        return await connectToServer(startup.serverUrl, { local: tauri })
+        return await connectThroughRelay(startup.serverUrl, tauri)
       } catch (e) {
         clientProblem = { serverUrl: startup.serverUrl, message: String((e as Error).message ?? e) }
       }
@@ -450,11 +485,24 @@ export async function bootTransport(): Promise<Transport | null> {
  * Connects to a server chosen on the connect screen — a browser build, or a
  * client installation whose desktop IPC is passed as `local`.
  */
-export async function connectToServer(baseUrl: string, options: { local?: Transport } = {}): Promise<HttpTransport> {
+export async function connectToServer(
+  baseUrl: string,
+  options: { local?: Transport; server?: string } = {},
+): Promise<HttpTransport> {
   const trimmed = baseUrl.trim().replace(/\/+$/, '')
+  const server = options.server?.trim().replace(/\/+$/, '')
   const response = await fetch(`${trimmed}/health`, { credentials: 'include' }).catch(() => null)
   if (!response || !response.ok) {
-    throw new Error(`nothing answered at ${trimmed || 'this origin'} — check the address and that the server is running`)
+    // The relay explains a refused certificate or an unreachable server.
+    const explained = response
+      ? await response
+          .json()
+          .then((body: { message?: string }) => body?.message)
+          .catch(() => undefined)
+      : undefined
+    throw new Error(
+      explained ?? `nothing answered at ${server ?? (trimmed || 'this origin')} — check the address and that the server is running`,
+    )
   }
   const health = (await response.json()) as { apiVersion?: number }
   if (health.apiVersion !== API_VERSION) {
@@ -464,9 +512,11 @@ export async function connectToServer(baseUrl: string, options: { local?: Transp
   }
   // A session kept from an earlier run of the same server still works.
   const saved = loadConnection()
-  const token = saved && saved.baseUrl === trimmed ? saved.token : null
+  const identity = server ?? trimmed
+  const token = saved && (saved.server ?? saved.baseUrl) === identity ? saved.token : null
   const connection: HttpConnection = {
     baseUrl: trimmed,
+    server,
     token,
     tokenInUrl: options.local !== undefined || (trimmed !== '' && trimmed !== window.location.origin),
   }
@@ -476,6 +526,17 @@ export async function connectToServer(baseUrl: string, options: { local?: Transp
   active = next
   clientProblem = null
   return next
+}
+
+/**
+ * A desktop client's way to its server: through the loopback relay, which
+ * checks the server's certificate against what this computer was told to
+ * trust. `serverUrl` is the server's own address.
+ */
+export async function connectThroughRelay(serverUrl: string, local: Transport): Promise<HttpTransport> {
+  const relay = await local.call<string | null>('client_relay')
+  if (!relay) throw new Error('this installation could not open its connection to the server; restart SKWAD')
+  return connectToServer(relay, { local, server: serverUrl })
 }
 
 export function disconnect() {

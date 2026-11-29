@@ -442,13 +442,38 @@ the operator's view.
    | `SKWAD_DATABASE_URL` | `postgres://user:pass@host:5432/skwad` |
    | `SKWAD_SERVER_MEDIA_ROOTS` | **required when `SKWAD_SERVER_BIND` is not loopback.** The folders clients may read from: the folder browser and every command that reads a folder or file a client names (a shoot's source, reference photos, a roster file, a catalogue's library) are confined to them. A share a client offers as `\\this-machine\share` has to be inside one of them too. Unset on a server that listens on the network, all of those are refused with a message saying so; unset on a loopback server (the one behind the desktop app) they are not confined |
    | `SKWAD_SERVER_OUTPUT_ROOTS` | the folders exports and published catalogues may be written to. Unset, the media roots apply. A destination that does not exist yet is fine as long as the nearest folder that does lies inside a root |
-   | `SKWAD_SERVER_TLS_CERT` / `_KEY` | PEM pair; use TLS beyond a trusted LAN |
+   | `SKWAD_SERVER_TLS_CERT` / `_KEY` | PEM pair; use TLS beyond a trusted LAN. `skwad-server tls create` makes one (see below) |
    | `SKWAD_SERVER_LOCAL_ANALYSIS` | `false` on a server with no GPU: it scans, indexes and finishes, and leaves every analysis to enrolled workers |
 
 3. `skwad-server create-user --email … --admin` for the first administrator,
    `skwad-server doctor` to check the box, `skwad-server install` to register the
    `SkwadServer` Windows service, `skwad-server start`.
 4. `GET /health` says what is wrong, without a session.
+
+#### https with the server's own certificate
+
+`skwad-server tls create` makes a certificate and key under
+`<library>\tls\` for the names clients use to reach this PC: by default its
+computer name, `localhost` and its network address; add others with
+`--name studio-pc.office.lan` (repeatable). It prints the two
+`SKWAD_SERVER_TLS_CERT` / `_KEY` lines to add and the certificate's
+**fingerprint**. `skwad-server tls show` prints the fingerprint of the
+certificate in use at any time; the server also logs it at start.
+
+Clients do not add this certificate to Windows' or macOS's trust. The first
+time a client connects it shows the fingerprint and asks the person to compare
+it with the one `tls show` printed; when they match and the person confirms,
+that client trusts exactly that certificate from that server, and nothing else
+on the PC is affected. A certificate the company's PCs already trust needs no
+confirmation at all.
+
+`tls create` refuses to replace an existing certificate unless given
+`--force`: a new certificate has a new fingerprint, and every client is asked
+to confirm it again. A headless worker takes the fingerprint as
+`--certificate <fingerprint>` on `enrol` and `worker`.
+
+The key file inherits the library folder's permissions on Windows: keep that
+folder to the service account and administrators.
 
 Shoots live under the media roots. For clients to open originals (double-click,
 "show in folder", worker mode reading from the share instead of downloading),
@@ -458,15 +483,34 @@ by — in the shoot's settings.
 ### A client
 
 Install the desktop app as usual. On the database screen choose **Or use a
-SKWAD server**, enter `https://server:8420`, restart. From then on the machine
-keeps only `client.json` in its app data (`SKWAD_SERVER_URL` overrides it) and
-talks HTTP; there is no database, no library folder and no local queue. A
+SKWAD server**, enter `https://server:8420`. If the server uses its own
+certificate, its fingerprint is shown to compare (above); confirm it, then
+restart. From then on the machine keeps only `client.json` in its app data
+(`SKWAD_SERVER_URL` overrides the address) with the address and the confirmed
+fingerprint; there is no database, no library folder and no local queue. A
 client that cannot reach its server at launch shows a retry screen with the
-address, and can go back to a local library from there.
+address, and can go back to a local library from there. If the server's
+certificate is replaced, that screen shows the new fingerprint to confirm.
 
-What a client cannot do: install the Premiere Pro panel (the panel's loopback
-bridge needs the library), and pick files with a native dialog for things that
-live on the server — a `.skwad` catalogue is uploaded, a published one is
+Every connection a client makes to its server goes through one place in the
+app that checks the certificate: the window's (through a relay on loopback,
+on a port the system picks), worker mode's and the Premiere panel's. The
+window cannot check a pinned certificate itself on either Windows or macOS,
+which is why the relay exists.
+
+**The Premiere Pro panel works on a client.** It is installed with the app,
+and it shows the projects and "Send to Premiere" jobs of the person signed in
+on that PC, fetched from the server. Each person's sends reach their own panel
+only. The files it imports are the shoots' paths on the server, so they open
+when the client reaches the NAS by the same paths, which is the case when the
+media roots are UNC paths.
+
+**Export folders.** A folder picked for an export is checked against the
+server's output roots, the same rule the export itself follows; a folder
+picked as a shoot's source is checked against the media roots.
+
+What a client cannot do: pick files with a native dialog for things that live
+on the server — a `.skwad` catalogue is uploaded, a published one is
 downloaded. Shoot folders are picked with the client's own dialog and then
 translated into something the server can open, as described next.
 

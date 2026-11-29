@@ -2014,9 +2014,10 @@ pub fn send_media_to_premiere(
         return Err(err("none of the selected files could be found on disk"));
     }
     let label = label.unwrap_or_else(|| format!("{} file{}", files.len(), if files.len() == 1 { "" } else { "s" }));
+    let (account_id, _, _) = crate::api::catalogue::current_project_identity(ctx)?;
     // No bin: a one-off file (or an ad-hoc multi-select) lands in the project
     // root. A Collection send (below) is the one case that gets its own bin.
-    ctx.state.enqueue_premiere_job(label, None, files);
+    ctx.state.enqueue_premiere_job(&account_id, label, None, files);
     Ok(())
 }
 
@@ -2044,8 +2045,105 @@ pub fn send_collection_to_premiere(ctx: &Ctx, collection_id: String) -> Result<(
     if files.is_empty() {
         return Err(err("this collection has no files to send"));
     }
-    ctx.state.enqueue_premiere_job(collection.name.clone(), Some(collection.name), files);
+    ctx.state.enqueue_premiere_job(&account_id, collection.name.clone(), Some(collection.name), files);
     Ok(())
+}
+
+/// One node in a project's collection tree, as the Premiere panel shows it.
+/// `parentId` and `sortOrder` are what the app's own Collections screen uses
+/// to build folders, so the panel can reproduce the same nesting.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PremiereCollection {
+    pub id: String,
+    pub name: String,
+    pub parent_id: Option<String>,
+    pub sort_order: i64,
+    pub media_count: usize,
+}
+
+/// A project the caller can reach, with its whole collection tree. The access
+/// fields are what the app's Collections screen sorts and labels projects by.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PremiereProject {
+    pub id: String,
+    pub name: String,
+    pub owner_email: String,
+    pub access_role: String,
+    pub visibility: String,
+    pub status: String,
+    pub collections: Vec<PremiereCollection>,
+}
+
+/// What the panel lists. `email` lets it say who is signed in.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PremiereProjects {
+    pub email: String,
+    pub projects: Vec<PremiereProject>,
+}
+
+/// Every project the caller can reach, for the Premiere panel. The same
+/// access rule as `list_projects`. Answers on a desktop with its own library
+/// and on a server, so a client's panel sees the same thing.
+pub fn premiere_projects(ctx: &Ctx) -> Result<PremiereProjects> {
+    let (account_id, email, organisation) = crate::api::catalogue::current_project_identity(ctx)?;
+    let mut conn = ctx.state.db.conn()?;
+    let accessible = projects::list_accessible(&mut conn, &account_id, &email, organisation.as_deref())?;
+    drop(conn);
+    let mut out = Vec::with_capacity(accessible.len());
+    for project in accessible {
+        let mut collections = Vec::with_capacity(project.collections.len());
+        for collection in &project.collections {
+            collections.push(PremiereCollection {
+                id: collection.id.clone(),
+                name: collection.name.clone(),
+                parent_id: collection.parent_id.clone(),
+                sort_order: collection.sort_order,
+                media_count: crate::export::resolve_collection_files(&ctx.state.db, &collection.sources)?.len(),
+            });
+        }
+        out.push(PremiereProject {
+            id: project.id,
+            name: project.name,
+            owner_email: project.owner_email,
+            access_role: project.access_role,
+            visibility: project.visibility,
+            status: project.status,
+            collections,
+        });
+    }
+    Ok(PremiereProjects { email, projects: out })
+}
+
+/// The files one collection resolves to, for the panel to hand to Premiere's
+/// `importFiles`. Not found unless the caller can reach the collection.
+pub fn premiere_collection_media(ctx: &Ctx, collection_id: String) -> Result<Vec<crate::state::PremiereJobFile>> {
+    let (account_id, email, organisation) = crate::api::catalogue::current_project_identity(ctx)?;
+    let mut conn = ctx.state.db.conn()?;
+    let accessible = projects::list_accessible(&mut conn, &account_id, &email, organisation.as_deref())?;
+    drop(conn);
+    let collection = accessible
+        .into_iter()
+        .flat_map(|project| project.collections)
+        .find(|collection| collection.id == collection_id)
+        .ok_or_else(|| ApiError::not_found("collection not found"))?;
+    Ok(crate::export::resolve_collection_files(&ctx.state.db, &collection.sources)?
+        .into_iter()
+        .map(|file| crate::state::PremiereJobFile {
+            path: file.path.display().to_string(),
+            filename: file.filename,
+            is_video: file.is_video,
+        })
+        .collect())
+}
+
+/// The caller's "send to Premiere" jobs since their panel last asked, and
+/// only theirs. Each job is handed out once.
+pub fn take_premiere_jobs(ctx: &Ctx) -> Result<Vec<crate::state::PremiereJob>> {
+    let (account_id, _, _) = crate::api::catalogue::current_project_identity(ctx)?;
+    Ok(ctx.state.drain_premiere_queue(&account_id))
 }
 
 // ---------------------------------------------------------------------------

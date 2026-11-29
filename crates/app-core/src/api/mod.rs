@@ -337,6 +337,9 @@ macro_rules! command_registry {
             // --- premiere ------------------------------------------------
             send_media_to_premiere(media_ids: Vec<i64>, label: Option<String>) -> () = $crate::api::commands::send_media_to_premiere;
             send_collection_to_premiere(collection_id: String) -> () = $crate::api::commands::send_collection_to_premiere;
+            premiere_projects() -> PremiereProjects = $crate::api::commands::premiere_projects;
+            premiere_collection_media(collection_id: String) -> Vec<PremiereJobFile> = $crate::api::commands::premiere_collection_media;
+            take_premiere_jobs() -> Vec<PremiereJob> = $crate::api::commands::take_premiere_jobs;
             // --- logs and privacy ----------------------------------------
             recent_logs(shoot_id: Option<i64>, limit: i64) -> Vec<LogEntry> = $crate::api::commands::recent_logs;
             clear_all_embeddings() -> usize = $crate::api::commands::clear_all_embeddings;
@@ -392,6 +395,7 @@ mod generated {
     use std::collections::HashMap;
     use crate::models::ModelStatus;
     use crate::settings::AppSettings;
+    use crate::state::{PremiereJob, PremiereJobFile};
     use skwad_catalogue::{CatalogueGroup, CatalogueMedia};
     use skwad_database::models::*;
     use skwad_database::repo::roster::RosterEntry;

@@ -11,10 +11,11 @@
 
 import { open, save } from '@tauri-apps/plugin-dialog'
 import * as api from './api'
-import { isTauri, transport, UnsupportedByTransport, type HttpTransport } from './transport'
+import { isTauri, transport, UnsupportedByTransport, type FolderPurpose, type HttpTransport } from './transport'
 
 export interface FolderRequest {
   title: string
+  purpose: FolderPurpose
   resolve: (path: string | null) => void
 }
 
@@ -53,18 +54,22 @@ export function settleFolderRequest(path: string | null) {
  * what scans it; a folder only this machine can see is refused with a
  * message that says what to do instead.
  */
-export async function pickFolder(title: string): Promise<string | null> {
+export async function pickFolder(
+  title: string,
+  options: { purpose?: FolderPurpose } = {},
+): Promise<string | null> {
+  const purpose = options.purpose ?? 'source'
   const active = transport()
   if (isTauri()) {
     const picked = await open({ directory: true, multiple: false, title })
     if (typeof picked !== 'string') return null
     if (active.kind === 'tauri') return picked
-    return shareableWithServer(picked)
+    return shareableWithServer(picked, purpose)
   }
   if (!active.browse) throw new UnsupportedByTransport('Choosing a folder')
   if (pending) settleFolderRequest(null)
   return new Promise<string | null>((resolve) => {
-    setPending({ title, resolve })
+    setPending({ title, purpose, resolve })
   })
 }
 
@@ -111,10 +116,13 @@ export function hasLocalFileDialogs(): boolean {
  * steps that would share it, because the server reads media in place and a
  * laptop's disk is otherwise invisible to it.
  */
-async function shareableWithServer(picked: string): Promise<string> {
+async function shareableWithServer(picked: string, purpose: FolderPurpose): Promise<string> {
   const active = transport()
   const browse = active.browse
-  const serverUrl = active.kind === 'http' ? (active as HttpTransport).connection.baseUrl : null
+  // The server's own address, not the relay in front of it: it decides which
+  // of this machine's network spellings the server can reach.
+  const connection = active.kind === 'http' ? (active as HttpTransport).connection : null
+  const serverUrl = connection ? connection.server ?? connection.baseUrl : null
   const answer = await api.networkPaths(picked, serverUrl).catch(() => null)
   const candidates = answer?.candidates ?? []
   if (!browse) return candidates[0] ?? picked
@@ -122,7 +130,7 @@ async function shareableWithServer(picked: string): Promise<string> {
   const refusals: string[] = []
   for (const candidate of candidates) {
     try {
-      await browse.list(candidate)
+      await browse.list(candidate, purpose)
       return candidate
     } catch (error) {
       refusals.push(`${candidate}: ${error instanceof Error ? error.message : String(error)}`)

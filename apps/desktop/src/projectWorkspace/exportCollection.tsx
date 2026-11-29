@@ -87,7 +87,7 @@ export function ExportCollectionDialog({ collection, onClose }: { collection: Pr
 
   const pickDestination = async () => {
     try {
-      const picked = await pickFolder('Choose the destination folder')
+      const picked = await pickFolder('Choose the destination folder', { purpose: 'output' })
       if (picked !== null) setDestination(picked)
     } catch (e) {
       setError(String(e))

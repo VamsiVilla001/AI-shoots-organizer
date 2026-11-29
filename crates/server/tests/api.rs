@@ -1144,3 +1144,97 @@ async fn one_address_guessing_at_many_accounts_is_cut_off() {
         assert_eq!(local.status(), StatusCode::BAD_REQUEST, "local guess {n}");
     }
 }
+
+// --- server and client: Premiere per person, export folders --------------------------
+
+/// Each person's "Send to Premiere" jobs reach their own panel and nobody
+/// else's, and the panel's three questions are answered by the server.
+#[tokio::test]
+async fn premiere_jobs_and_projects_belong_to_the_person_who_asks() {
+    let h = harness();
+    let auth_path = h.state().auth_dir.join("credentials.json");
+    let a_id = skwad_app_core::api::catalogue::upsert_user(
+        &auth_path,
+        "editor-a@example.com",
+        "Editor A",
+        "correct horse battery",
+        skwad_app_core::api::UserRole::Member,
+    )
+    .unwrap();
+    add_user(&h, "editor-b@example.com", "another password", skwad_app_core::api::UserRole::Member);
+    let a = token_for(&h, "editor-a@example.com", "correct horse battery").await;
+    let b = token_for(&h, "editor-b@example.com", "another password").await;
+
+    h.state().core.enqueue_premiere_job(&a_id, "A's send".into(), None, vec![]);
+
+    let ask = |command: &str, token: &str| invoke(command, serde_json::json!({}), Some(token));
+    let b_jobs = body_json(h.app.clone().oneshot(ask("take_premiere_jobs", &b)).await.unwrap()).await;
+    assert_eq!(b_jobs, serde_json::json!([]), "B's panel does not see A's send");
+    let a_jobs = body_json(h.app.clone().oneshot(ask("take_premiere_jobs", &a)).await.unwrap()).await;
+    assert_eq!(a_jobs.as_array().unwrap().len(), 1);
+    assert_eq!(a_jobs[0]["label"], "A's send");
+    let again = body_json(h.app.clone().oneshot(ask("take_premiere_jobs", &a)).await.unwrap()).await;
+    assert_eq!(again, serde_json::json!([]), "a job is handed out once");
+
+    let projects = h.app.clone().oneshot(ask("premiere_projects", &a)).await.unwrap();
+    assert_eq!(projects.status(), StatusCode::OK);
+    let projects = body_json(projects).await;
+    assert_eq!(projects["email"], "editor-a@example.com");
+    assert!(projects["projects"].is_array());
+
+    let missing = h
+        .app
+        .clone()
+        .oneshot(invoke("premiere_collection_media", serde_json::json!({ "collectionId": "nope" }), Some(&a)))
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+
+    let anonymous = h.app.clone().oneshot(invoke("take_premiere_jobs", serde_json::json!({}), None)).await.unwrap();
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+}
+
+/// A client checks a folder it picked by asking the server to list it. For an
+/// export destination that check uses the output roots, the same rule the
+/// export itself follows.
+#[tokio::test]
+async fn an_export_folder_is_checked_against_the_output_roots() {
+    let h = harness_with(|config, dir| {
+        std::fs::create_dir_all(dir.join("sorted").join("day-1")).unwrap();
+        std::fs::create_dir_all(dir.join("shoots")).unwrap();
+        config.media_roots = vec![dir.join("shoots")];
+        config.output_roots = vec![dir.join("sorted")];
+    });
+    add_user(&h, "editor@example.com", "correct horse battery", skwad_app_core::api::UserRole::Member);
+    let token = token_for(&h, "editor@example.com", "correct horse battery").await;
+    let list = |path: &std::path::Path, purpose: Option<&str>| {
+        let mut uri = format!(
+            "/api/fs/list?path={}",
+            path.to_string_lossy().replace('\\', "%5C").replace(':', "%3A").replace(' ', "%20")
+        );
+        if let Some(purpose) = purpose {
+            uri.push_str(&format!("&purpose={purpose}"));
+        }
+        get(&uri, &token)
+    };
+    let sorted = h.media_root().join("sorted").join("day-1");
+    let shoots = h.media_root().join("shoots");
+
+    // The bug: an export folder outside the media roots was refused at the picker.
+    let as_source = h.app.clone().oneshot(list(&sorted, None)).await.unwrap();
+    assert_eq!(as_source.status(), StatusCode::FORBIDDEN);
+    let as_output = h.app.clone().oneshot(list(&sorted, Some("output"))).await.unwrap();
+    assert_eq!(as_output.status(), StatusCode::OK);
+
+    // And the other way round: shoots are not a place to export to.
+    let shoots_as_output = h.app.clone().oneshot(list(&shoots, Some("output"))).await.unwrap();
+    assert_eq!(shoots_as_output.status(), StatusCode::FORBIDDEN);
+    let shoots_as_source = h.app.clone().oneshot(list(&shoots, Some("source"))).await.unwrap();
+    assert_eq!(shoots_as_source.status(), StatusCode::OK);
+
+    let output_roots = h.app.clone().oneshot(get("/api/fs/roots?purpose=output", &token)).await.unwrap();
+    let roots = body_json(output_roots).await;
+    let roots = roots.as_array().unwrap();
+    assert_eq!(roots.len(), 1);
+    assert!(roots[0]["path"].as_str().unwrap().ends_with("sorted"), "{roots:?}");
+}

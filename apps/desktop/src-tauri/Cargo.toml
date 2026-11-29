@@ -53,7 +53,7 @@ image = "0.25"
 keyring = { version = "3.6", features = ["windows-native", "apple-native"] }
 num_cpus = "1.17"
 parking_lot = "0.12"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 rpassword = "7.4"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -65,6 +65,10 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 
 [dev-dependencies]
 tempfile = "3.27"
+# relay.rs tests: an https server with its own certificate, as an office server has.
+axum-server = { version = "0.7", features = ["tls-rustls"] }
+rcgen = "0.14"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 # `Database::open_test()` — a private, migrated schema per test. See
 # `skwad_database::testing`.
 skwad-database = { path = "../../../crates/database", features = ["test-support"] }

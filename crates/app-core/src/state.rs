@@ -105,7 +105,9 @@ pub struct AppState {
     /// read) on fetch: the one local panel is the only consumer, so there is
     /// no ack protocol to build — whatever is queued when it polls is the
     /// answer.
-    premiere_queue: Mutex<Vec<PremiereJob>>,
+    /// Keyed by the account that sent them: on a shared server each person's
+    /// panel picks up their own sends and nobody else's.
+    premiere_queue: Mutex<HashMap<String, Vec<PremiereJob>>>,
 }
 
 #[derive(Default)]
@@ -151,28 +153,46 @@ impl AppState {
             scheduler: Mutex::new(Scheduler::default()),
             shutdown: Arc::new(AtomicBool::new(false)),
             loaded_catalogues: Mutex::new(HashMap::new()),
-            premiere_queue: Mutex::new(Vec::new()),
+            premiere_queue: Mutex::new(HashMap::new()),
         }
     }
 
-    /// Queues a "send to Premiere" job for the panel's next poll. `bin`
-    /// names the bin to create/reuse, or `None` to import straight into the
-    /// project root.
-    pub fn enqueue_premiere_job(&self, label: String, bin: Option<String>, files: Vec<PremiereJobFile>) -> PremiereJob {
+    /// Queues a "send to Premiere" job for `account`'s panel to pick up on its
+    /// next poll. `bin` names the bin to create/reuse, or `None` to import
+    /// straight into the project root. A panel that never polls does not grow
+    /// the queue without limit: past [`Self::PREMIERE_QUEUE_LIMIT`] the oldest
+    /// job goes.
+    pub fn enqueue_premiere_job(
+        &self,
+        account: &str,
+        label: String,
+        bin: Option<String>,
+        files: Vec<PremiereJobFile>,
+    ) -> PremiereJob {
         let job = PremiereJob {
             id: uuid::Uuid::new_v4().to_string(),
             label,
             files,
             bin,
         };
-        self.premiere_queue.lock().push(job.clone());
+        let mut queues = self.premiere_queue.lock();
+        let queue = queues.entry(account.to_owned()).or_default();
+        queue.push(job.clone());
+        if queue.len() > Self::PREMIERE_QUEUE_LIMIT {
+            let excess = queue.len() - Self::PREMIERE_QUEUE_LIMIT;
+            queue.drain(..excess);
+        }
         job
     }
 
-    /// Returns every job queued since the last drain, clearing the queue.
-    pub fn drain_premiere_queue(&self) -> Vec<PremiereJob> {
-        std::mem::take(&mut *self.premiere_queue.lock())
+    /// Returns every job queued for `account` since its last drain, clearing
+    /// that account's queue only.
+    pub fn drain_premiere_queue(&self, account: &str) -> Vec<PremiereJob> {
+        self.premiere_queue.lock().remove(account).unwrap_or_default()
     }
+
+    /// Jobs kept per account for a panel that is not polling.
+    pub const PREMIERE_QUEUE_LIMIT: usize = 50;
 
     pub fn settings(&self) -> AppSettings {
         self.settings.read().clone()
@@ -538,9 +558,10 @@ mod tests {
     #[test]
     fn premiere_jobs_are_returned_once_and_only_once() {
         let state = state();
-        assert!(state.drain_premiere_queue().is_empty());
+        assert!(state.drain_premiere_queue("me").is_empty());
 
         state.enqueue_premiere_job(
+            "me",
             "Highlights".into(),
             Some("Highlights".into()),
             vec![PremiereJobFile {
@@ -549,9 +570,9 @@ mod tests {
                 is_video: true,
             }],
         );
-        state.enqueue_premiere_job("a.mp4".into(), None, vec![]);
+        state.enqueue_premiere_job("me", "a.mp4".into(), None, vec![]);
 
-        let drained = state.drain_premiere_queue();
+        let drained = state.drain_premiere_queue("me");
         assert_eq!(drained.len(), 2);
         assert_eq!(drained[0].label, "Highlights");
         assert_eq!(
@@ -565,9 +586,33 @@ mod tests {
             "an ad-hoc file send goes to the project root, not a new bin"
         );
         assert!(
-            state.drain_premiere_queue().is_empty(),
+            state.drain_premiere_queue("me").is_empty(),
             "a second drain must come back empty"
         );
+    }
+
+    #[test]
+    fn each_account_gets_its_own_premiere_jobs() {
+        let state = state();
+        state.enqueue_premiere_job("editor-a", "a's file".into(), None, vec![]);
+        state.enqueue_premiere_job("editor-b", "b's file".into(), None, vec![]);
+        let a = state.drain_premiere_queue("editor-a");
+        assert_eq!(a.iter().map(|j| j.label.as_str()).collect::<Vec<_>>(), ["a's file"]);
+        assert!(state.drain_premiere_queue("editor-a").is_empty());
+        let b = state.drain_premiere_queue("editor-b");
+        assert_eq!(b.iter().map(|j| j.label.as_str()).collect::<Vec<_>>(), ["b's file"], "a's drain left b's job alone");
+    }
+
+    #[test]
+    fn a_panel_that_never_polls_keeps_only_the_newest_jobs() {
+        let state = state();
+        for n in 0..AppState::PREMIERE_QUEUE_LIMIT + 7 {
+            state.enqueue_premiere_job("me", format!("job {n}"), None, vec![]);
+        }
+        let kept = state.drain_premiere_queue("me");
+        assert_eq!(kept.len(), AppState::PREMIERE_QUEUE_LIMIT);
+        assert_eq!(kept[0].label, "job 7", "the oldest went first");
+        assert_eq!(kept.last().unwrap().label, format!("job {}", AppState::PREMIERE_QUEUE_LIMIT + 6));
     }
 
     #[test]

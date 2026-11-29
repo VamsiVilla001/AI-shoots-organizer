@@ -32,6 +32,7 @@ pub mod health;
 pub mod mediaroutes;
 pub mod sse;
 pub mod state;
+pub mod tls;
 pub mod work;
 
 use std::collections::HashMap;
@@ -540,7 +541,15 @@ pub fn router(state: Arc<ServerState>) -> Router {
 pub async fn serve(state: Arc<ServerState>, on_listening: impl FnOnce() + Send + 'static, shutdown: impl std::future::Future<Output = ()> + Send + 'static) -> anyhow::Result<()> {
     let bind = state.config.bind;
     let tls = match (&state.config.tls_cert, &state.config.tls_key) {
-        (Some(cert), Some(key)) => Some(axum_server::tls_rustls::RustlsConfig::from_pem_file(cert, key).await?),
+        (Some(cert), Some(key)) => {
+            tls::install_crypto_provider();
+            // What clients compare before they pin this certificate.
+            match tls::fingerprint_of(cert) {
+                Ok(fingerprint) => tracing::info!(%fingerprint, "https certificate"),
+                Err(error) => tracing::warn!(%error, "could not read the https certificate's fingerprint"),
+            }
+            Some(axum_server::tls_rustls::RustlsConfig::from_pem_file(cert, key).await?)
+        }
         _ => None,
     };
     let app = router(Arc::clone(&state));

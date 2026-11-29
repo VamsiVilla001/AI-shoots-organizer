@@ -24,7 +24,7 @@ mod service;
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (command, rest) = match args.first().map(String::as_str) {
-        Some(c @ ("run" | "doctor" | "create-user" | "enrol" | "worker" | "install" | "uninstall" | "start" | "stop" | "status" | "help" | "--help" | "-h")) => (c, &args[1..]),
+        Some(c @ ("run" | "doctor" | "create-user" | "enrol" | "worker" | "tls" | "install" | "uninstall" | "start" | "stop" | "status" | "help" | "--help" | "-h")) => (c, &args[1..]),
         Some(flag) if flag.starts_with("--") => ("run", &args[..]),
         Some(other) => {
             eprintln!("unrecognised command: {other}\n");
@@ -58,6 +58,12 @@ fn main() {
         "create-user" => {
             init_console_logging();
             if let Err(error) = create_user(rest) {
+                eprintln!("skwad-server: {error}");
+                std::process::exit(1);
+            }
+        }
+        "tls" => {
+            if let Err(error) = tls_command(rest) {
                 eprintln!("skwad-server: {error}");
                 std::process::exit(1);
             }
@@ -223,6 +229,65 @@ fn take_flags(rest: &[String], keys: &[&str]) -> (std::collections::HashMap<Stri
     (found, remaining)
 }
 
+/// `tls create [--name HOST]... [--force] [flags]` makes this server's own
+/// https certificate under the library folder; `tls show [flags]` prints the
+/// fingerprint of the one in use, for people to compare on each client.
+fn tls_command(rest: &[String]) -> Result<(), String> {
+    let (sub, rest) = rest.split_first().ok_or("say `tls create` or `tls show`")?;
+    let mut names = Vec::new();
+    let mut force = false;
+    let mut passthrough = Vec::new();
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--name" => {
+                names.push(rest.get(i + 1).ok_or("--name needs a value")?.clone());
+                i += 2;
+            }
+            "--force" => {
+                force = true;
+                i += 1;
+            }
+            _ => {
+                passthrough.push(rest[i].clone());
+                i += 1;
+            }
+        }
+    }
+    let overrides = skwad_server::cli_overrides(&passthrough)?;
+    let config = skwad_server::ServerConfig::resolve(overrides).map_err(|e| e.to_string())?;
+    match sub.as_str() {
+        "create" => {
+            let names = if names.is_empty() { skwad_server::tls::default_names() } else { names };
+            let made = skwad_server::tls::create(&config.library_root, &names, force)?;
+            println!("made a certificate for: {}", made.names.join(", "));
+            println!("
+fingerprint (SHA-256), which each client is asked to confirm:
+  {}", made.fingerprint);
+            println!("
+add these to {} (or pass them as flags), then restart the server:", skwad_server::config::default_config_path().display());
+            println!("  SKWAD_SERVER_TLS_CERT={}", made.cert.display());
+            println!("  SKWAD_SERVER_TLS_KEY={}", made.key.display());
+            println!("
+clients connect to https://<one of the names above>:{}", config.bind.port());
+            Ok(())
+        }
+        "show" => {
+            let cert = config.tls_cert.clone().unwrap_or_else(|| {
+                config.library_root.join(skwad_server::tls::TLS_DIR).join(skwad_server::tls::CERT_FILE)
+            });
+            let fingerprint = skwad_server::tls::fingerprint_of(&cert)?;
+            println!("{}", cert.display());
+            println!("fingerprint (SHA-256): {fingerprint}");
+            if config.tls_cert.is_none() {
+                println!("note: SKWAD_SERVER_TLS_CERT is not set, so the server is not using it yet");
+            }
+            Ok(())
+        }
+        other => Err(format!("unknown tls command `{other}`: say `tls create` or `tls show`")),
+    }
+}
+
 /// Where a headless worker keeps its own state: models, downloads, machine id.
 fn worker_home(flags: &std::collections::HashMap<String, String>) -> std::path::PathBuf {
     flags
@@ -234,7 +299,7 @@ fn worker_home(flags: &std::collections::HashMap<String, String>) -> std::path::
 /// `enrol --server URL --email E --password P --name N [--home DIR]` signs in
 /// as an administrator and enrols this box, printing the token to keep.
 fn enrol(rest: &[String]) -> Result<(), String> {
-    let (flags, _) = take_flags(rest, &["--server", "--email", "--password", "--name", "--home"]);
+    let (flags, _) = take_flags(rest, &["--server", "--email", "--password", "--name", "--home", "--certificate"]);
     let server = flags.get("--server").ok_or("--server is required")?;
     let email = flags.get("--email").ok_or("--email is required")?;
     let name = flags.get("--name").ok_or("--name is required")?;
@@ -245,7 +310,8 @@ fn enrol(rest: &[String]) -> Result<(), String> {
     let home = worker_home(&flags);
     std::fs::create_dir_all(&home).map_err(|e| e.to_string())?;
     let machine_id = skwad_app_core::machine::load_or_create(&home);
-    let enrolled = skwad_app_core::remote::enrol_with_credentials(server, email, &password, name, &machine_id)?;
+    let pin = flags.get("--certificate").map(String::as_str);
+    let enrolled = skwad_app_core::remote::enrol_with_credentials(server, email, &password, name, &machine_id, pin)?;
     println!("enrolled {} as \"{}\"", enrolled.machine.id, enrolled.machine.name);
     println!("machine token (shown once):
 {}", enrolled.token);
@@ -267,7 +333,7 @@ fn rpassword_prompt(prompt: &str) -> Result<String, String> {
 /// slots for a server with no library of its own — a GPU box in a rack.
 fn worker(rest: &[String]) -> Result<(), String> {
     use skwad_app_core::{MachineSettings, RemoteConfig, RemoteJobSource, WorkerPool};
-    let (flags, _) = take_flags(rest, &["--server", "--token", "--home", "--ai-workers"]);
+    let (flags, _) = take_flags(rest, &["--server", "--token", "--home", "--ai-workers", "--certificate"]);
     let server = flags.get("--server").ok_or("--server is required")?.clone();
     let token = flags
         .get("--token")
@@ -290,6 +356,7 @@ fn worker(rest: &[String]) -> Result<(), String> {
             base_url: server,
             machine_token: token,
             machine_id,
+            certificate_pin: flags.get("--certificate").cloned(),
         },
         paths.clone(),
         machine,
@@ -354,8 +421,10 @@ fn print_usage() {
            skwad-server [run] [flags]      run in the foreground (Ctrl-C to stop)\n  \
            skwad-server doctor [flags]     check database, library, models and workers\n  \
            skwad-server create-user --email E --name N [--password P] [--admin]\n  \
-           skwad-server enrol --server URL --email E --password P --name N [--home DIR]\n  \
-           skwad-server worker --server URL --token T [--home DIR] [--ai-workers N]\n"
+           skwad-server enrol --server URL --email E --password P --name N [--home DIR] [--certificate FP]\n  \
+           skwad-server worker --server URL --token T [--home DIR] [--ai-workers N] [--certificate FP]\n  \
+           skwad-server tls create [--name HOST]... [--force] [flags]   make this server's https certificate\n  \
+           skwad-server tls show [flags]   print its fingerprint, for each client to confirm\n"
     );
     #[cfg(windows)]
     println!(

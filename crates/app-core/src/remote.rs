@@ -49,6 +49,9 @@ pub struct RemoteConfig {
     pub machine_token: String,
     /// This installation's id — the `owner` the server writes into leases.
     pub machine_id: String,
+    /// The server certificate's fingerprint, when the person pinned one. See
+    /// [`crate::tls_pin`].
+    pub certificate_pin: Option<String>,
 }
 
 /// What the worker-mode panel shows.
@@ -145,6 +148,7 @@ impl RemoteJobSource {
     /// act on.
     pub fn connect(config: RemoteConfig, paths: AppPaths, machine: MachineSettings) -> Result<Arc<Self>, String> {
         let http = Client::builder()
+            .use_preconfigured_tls(crate::tls_pin::client_config(config.certificate_pin.as_deref())?)
             .timeout(REQUEST_TIMEOUT)
             .build()
             .map_err(|error| format!("could not build an HTTP client: {error}"))?;
@@ -653,9 +657,11 @@ pub fn enrol_with_credentials(
     password: &str,
     machine_name: &str,
     machine_id: &str,
+    certificate_pin: Option<&str>,
 ) -> Result<EnrolResponse, String> {
     let base = base_url.trim_end_matches('/');
     let http = Client::builder()
+        .use_preconfigured_tls(crate::tls_pin::client_config(certificate_pin)?)
         .timeout(Duration::from_secs(30))
         .build()
         .map_err(|error| format!("could not build an HTTP client: {error}"))?;

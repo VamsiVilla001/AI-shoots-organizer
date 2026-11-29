@@ -42,6 +42,11 @@ pub struct ClientConfig {
     pub machine_name: Option<String>,
     /// Whether the worker starts with the app.
     pub worker_enabled: bool,
+    /// The SHA-256 fingerprint of the server's certificate, when the person
+    /// confirmed one the public authorities do not vouch for. Every
+    /// connection to the server accepts exactly that certificate, and no
+    /// other one that is not publicly trusted. See `relay.rs`.
+    pub certificate_pin: Option<String>,
 }
 
 pub fn config_path(app_data: &Path) -> PathBuf {
@@ -104,6 +109,10 @@ pub struct ClientMode {
     /// Set while a start is in progress on its own thread.
     starting: AtomicBool,
     last_error: Mutex<Option<String>>,
+    /// The signed-in person's session token, as the webview last reported
+    /// it. Only the Premiere bridge uses it, to ask the server for that
+    /// person's projects and sends. Kept in memory only.
+    session: Mutex<Option<String>>,
 }
 
 /// What the worker panel shows.
@@ -131,11 +140,20 @@ impl ClientMode {
             worker: Mutex::new(None),
             starting: AtomicBool::new(false),
             last_error: Mutex::new(None),
+            session: Mutex::new(None),
         }
     }
 
     pub fn config(&self) -> ClientConfig {
         self.config.lock().clone()
+    }
+
+    pub fn session(&self) -> Option<String> {
+        self.session.lock().clone()
+    }
+
+    pub fn set_session(&self, token: Option<String>) {
+        *self.session.lock() = token.filter(|t| !t.trim().is_empty());
     }
 
     fn machine_settings_file(&self) -> PathBuf {
@@ -194,6 +212,7 @@ impl ClientMode {
                             base_url: server_url,
                             machine_token: token,
                             machine_id: mode.machine_id.clone(),
+                            certificate_pin: config.certificate_pin.clone(),
                         },
                         mode.paths.clone(),
                         mode.machine_settings(),
@@ -292,25 +311,85 @@ pub fn client_status(app: AppHandle) -> Result<WorkerStatus> {
 }
 
 /// Points this installation at a server (or, with `None`, back at a library
-/// of its own). Takes effect at the next launch.
+/// of its own). `certificate_pin` is the fingerprint the person confirmed,
+/// for a server whose certificate no public authority vouches for. A client
+/// already running uses the new address and pin at once; switching between
+/// client and library takes a restart.
 #[tauri::command]
-pub fn set_server_url(app: AppHandle, url: Option<String>) -> Result<bool> {
+pub fn set_server_url(app: AppHandle, url: Option<String>, certificate_pin: Option<String>) -> Result<bool> {
     let data = app_data(&app)?;
     let url = url.map(|u| validate_url(&u)).transpose()?;
+    let certificate_pin = certificate_pin
+        .filter(|pin| !pin.trim().is_empty())
+        .map(|pin| {
+            skwad_app_core::tls_pin::canonical_fingerprint(&pin)
+                .ok_or_else(|| CommandError::from(format!("`{pin}` is not a certificate fingerprint")))
+        })
+        .transpose()?;
     let mut config = load(&data);
-    let changed = config.server_url != url;
-    if changed {
-        // A different server is a different enrolment.
-        config.machine_token = None;
-        config.machine_name = None;
-        config.worker_enabled = false;
-    }
-    config.server_url = url;
+    let changed = choose_server(&mut config, url, certificate_pin);
     save(&data, &config).map_err(|e| CommandError::from(format!("could not write {CONFIG_FILE}: {e}")))?;
     if let Some(mode) = app.try_state::<Arc<ClientMode>>() {
         *mode.config.lock() = config;
     }
     Ok(changed)
+}
+
+/// Applies a chosen address and pin to the saved settings. Answers whether
+/// the server changed.
+///
+/// A pin belongs to one server: a new address without a pin drops the old
+/// one, the same address without a pin keeps it, and no server keeps no pin.
+/// A different server is also a different worker enrolment.
+fn choose_server(config: &mut ClientConfig, url: Option<String>, certificate_pin: Option<String>) -> bool {
+    let changed = config.server_url != url;
+    if changed {
+        config.machine_token = None;
+        config.machine_name = None;
+        config.worker_enabled = false;
+    }
+    if url.is_none() {
+        config.certificate_pin = None;
+    } else if changed || certificate_pin.is_some() {
+        config.certificate_pin = certificate_pin;
+    }
+    config.server_url = url;
+    changed
+}
+
+/// Fetches the certificate a server presents, without trusting it, so the
+/// person can compare its fingerprint with the one the server prints
+/// (`skwad-server tls show`) before confirming it. `matchesPin` is checked
+/// against the pin kept for that same address.
+#[tauri::command]
+pub async fn check_server_certificate(app: AppHandle, url: String) -> Result<skwad_app_core::tls_pin::ServerCertificate> {
+    let url = validate_url(&url)?;
+    let config = load(&app_data(&app)?);
+    let pin = config
+        .certificate_pin
+        .filter(|_| config.server_url.as_deref() == Some(url.as_str()));
+    tauri::async_runtime::spawn_blocking(move || skwad_app_core::tls_pin::inspect(&url, pin.as_deref()))
+        .await
+        .map_err(|error| CommandError::from(format!("the certificate check stopped: {error}")))?
+        .map_err(CommandError::from)
+}
+
+/// Where the webview reaches its server in client mode: the loopback relay
+/// that checks the server's certificate (see `relay.rs`). `None` in library
+/// mode.
+#[tauri::command]
+pub fn client_relay(app: AppHandle) -> Option<String> {
+    app.try_state::<crate::relay::RelayAddress>().map(|address| address.0.clone())
+}
+
+/// The webview reports the signed-in person's session token here, and
+/// `None` when they sign out, so the Premiere bridge can ask the server for
+/// that person's projects. Ignored in library mode.
+#[tauri::command]
+pub fn set_bridge_session(app: AppHandle, token: Option<String>) {
+    if let Some(mode) = app.try_state::<Arc<ClientMode>>() {
+        mode.set_session(token);
+    }
 }
 
 /// Restarts so the new mode is used, the way the database change does.
@@ -415,6 +494,31 @@ mod tests {
         if std::env::var_os(SERVER_ENV).is_none() {
             assert_eq!(resolve_server(dir.path()).as_deref(), Some("https://studio-pc:8420"));
         }
+    }
+
+    #[test]
+    fn a_pin_belongs_to_one_server() {
+        let pin = "AB:".repeat(31) + "AB";
+        let mut config = ClientConfig::default();
+        assert!(choose_server(&mut config, Some("https://studio-pc:8420".into()), Some(pin.clone())));
+        assert_eq!(config.certificate_pin.as_deref(), Some(pin.as_str()));
+
+        // Saving the same address again without a pin keeps it.
+        assert!(!choose_server(&mut config, Some("https://studio-pc:8420".into()), None));
+        assert_eq!(config.certificate_pin.as_deref(), Some(pin.as_str()));
+
+        // A new server without a pin of its own does not inherit this one.
+        config.machine_token = Some("t".into());
+        config.worker_enabled = true;
+        assert!(choose_server(&mut config, Some("https://other-pc:8420".into()), None));
+        assert_eq!(config.certificate_pin, None);
+        assert_eq!(config.machine_token, None, "a new server is a new enrolment");
+        assert!(!config.worker_enabled);
+
+        // Back to a library of its own: no server, no pin.
+        choose_server(&mut config, Some("https://studio-pc:8420".into()), Some(pin));
+        choose_server(&mut config, None, None);
+        assert_eq!((config.server_url, config.certificate_pin), (None, None));
     }
 
     #[test]

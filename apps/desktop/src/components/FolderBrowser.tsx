@@ -7,7 +7,7 @@
 import { useEffect, useState } from 'react'
 import { Modal } from './Modal'
 import { settleFolderRequest, subscribeFolderRequests, type FolderRequest } from '../pickers'
-import { transport, type FsListing, type FsRoot } from '../transport'
+import { transport, type FolderPurpose, type FsListing, type FsRoot } from '../transport'
 
 export function FolderBrowserHost() {
   const [request, setRequest] = useState<FolderRequest | null>(null)
@@ -17,12 +17,12 @@ export function FolderBrowserHost() {
   // (the "Add media" form) and has to sit above them.
   return (
     <div className="folder-browser-host">
-      <FolderBrowser title={request.title} />
+      <FolderBrowser title={request.title} purpose={request.purpose} />
     </div>
   )
 }
 
-function FolderBrowser({ title }: { title: string }) {
+function FolderBrowser({ title, purpose }: { title: string; purpose: FolderPurpose }) {
   const [roots, setRoots] = useState<FsRoot[] | null>(null)
   const [listing, setListing] = useState<FsListing | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -33,7 +33,7 @@ function FolderBrowser({ title }: { title: string }) {
   useEffect(() => {
     if (!browse) return
     browse
-      .roots()
+      .roots(purpose)
       .then(setRoots)
       .catch((e) => setError(String((e as Error).message ?? e)))
   }, [browse])
@@ -43,7 +43,7 @@ function FolderBrowser({ title }: { title: string }) {
     setBusy(true)
     setError(null)
     try {
-      setListing(await browse.list(path))
+      setListing(await browse.list(path, purpose))
     } catch (e) {
       setError(String((e as Error).message ?? e))
     } finally {

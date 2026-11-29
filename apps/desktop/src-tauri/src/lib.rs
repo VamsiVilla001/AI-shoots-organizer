@@ -11,6 +11,7 @@ pub mod netpath;
 pub mod premiere_api;
 pub mod premiere_plugin;
 pub mod protocol;
+pub mod relay;
 
 // The application itself lives in `skwad-app-core`, which knows nothing about
 // Tauri. Re-exported under the same module names so the front-door modules
@@ -126,7 +127,7 @@ pub fn run() {
 
             // Lets an external process (the Premiere Pro panel) read Collections
             // over loopback HTTP — see premiere_api.rs for why that's necessary.
-            premiere_api::start(Arc::clone(&state));
+            premiere_api::start(premiere_api::Backend::Library(Arc::clone(&state)));
 
             // Puts the Premiere panel on this machine without anyone having to
             // install a plugin by hand — see premiere_plugin.rs. Runs on its own
@@ -184,6 +185,9 @@ pub fn run() {
             db_setup::restart_for_database_change,
             client::client_status,
             client::set_server_url,
+            client::check_server_certificate,
+            client::client_relay,
+            client::set_bridge_session,
             client::restart_for_client_change,
             client::store_machine_enrolment,
             client::forget_machine_enrolment,
@@ -371,6 +375,19 @@ fn boot_client(app: &mut tauri::App, data_dir: std::path::PathBuf, server_url: S
     });
     let mode = Arc::new(client::ClientMode::new(data_dir, paths, machine_id, config.clone()));
     app.manage(Arc::clone(&mode));
+
+    // Every connection to the server goes through one pinned link: the
+    // webview's (through the loopback relay), the Premiere bridge's and the
+    // worker's. See relay.rs for why the webview cannot connect itself.
+    let link = relay::ServerLink::new(Arc::clone(&mode));
+    match relay::start(Arc::clone(&link)) {
+        Ok(address) => {
+            app.manage(relay::RelayAddress(address));
+        }
+        Err(error) => tracing::error!(%error, "the server relay did not start; this client cannot reach its server"),
+    }
+    premiere_api::start(premiere_api::Backend::Server(link));
+    premiere_plugin::ensure_installed(app.handle().clone());
 
     // Bundled models go into this machine's own folder so the worker has
     // them without a download when they match the server's pair.

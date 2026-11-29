@@ -959,6 +959,20 @@ export interface RemoteStatus {
 }
 
 /** The worker panel's view of this installation (desktop only). */
+/**
+ * The certificate a server presented, fetched without trusting it
+ * (`tls_pin::ServerCertificate`). `accepted` is not sent: a connection is
+ * accepted when it is plain http, publicly trusted, or matches the pin.
+ */
+export interface ServerCertificate {
+  url: string
+  https: boolean
+  /** SHA-256, upper-case hex pairs separated by colons. */
+  fingerprint: string | null
+  trustedPublicly: boolean
+  matchesPin: boolean
+}
+
 export interface WorkerStatus {
   serverUrl: string | null
   machineId: string

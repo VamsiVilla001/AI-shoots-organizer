@@ -15,7 +15,8 @@
  */
 import { useState } from 'react'
 import * as api from '../api'
-import type { DatabaseSettings } from '@skwad/shared-types'
+import type { DatabaseSettings, ServerCertificate } from '@skwad/shared-types'
+import { CertificatePrompt, needsConfirmation } from '../components/CertificatePrompt'
 
 type Props = {
   /** What startup was trying to use, so the form opens on the failing values. */
@@ -170,12 +171,23 @@ function ServerOption() {
   const [busy, setBusy] = useState(false)
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   const [saved, setSaved] = useState(false)
+  const [unconfirmed, setUnconfirmed] = useState<ServerCertificate | null>(null)
 
-  const save = async () => {
+  // The certificate is checked before the address is kept, so a client
+  // never starts against a server it would refuse.
+  const save = async (trusted: ServerCertificate | null = null) => {
     setBusy(true)
     setOutcome(null)
     try {
-      await api.setServerUrl(url)
+      if (!trusted) {
+        const certificate = await api.checkServerCertificate(url)
+        if (needsConfirmation(certificate)) {
+          setUnconfirmed(certificate)
+          return
+        }
+      }
+      setUnconfirmed(null)
+      await api.setServerUrl(url, trusted?.fingerprint ?? null)
       setSaved(true)
       setOutcome({ ok: true, message: 'Saved. SKWAD will start as a client of that server after a restart.' })
     } catch (e) {
@@ -200,10 +212,11 @@ function ServerOption() {
             setUrl(e.target.value)
             setOutcome(null)
             setSaved(false)
+            setUnconfirmed(null)
           }}
           spellCheck={false}
         />
-        <button className="ghost" onClick={() => void save()} disabled={busy || !url.trim()}>
+        <button className="ghost" onClick={() => void save()} disabled={busy || !url.trim() || unconfirmed !== null}>
           {busy ? 'Saving…' : 'Use this server'}
         </button>
         {saved && (
@@ -212,6 +225,14 @@ function ServerOption() {
           </button>
         )}
       </div>
+      {unconfirmed && (
+        <CertificatePrompt
+          certificate={unconfirmed}
+          busy={busy}
+          onTrust={() => void save(unconfirmed)}
+          onCancel={() => setUnconfirmed(null)}
+        />
+      )}
       {outcome && <p className={outcome.ok ? 'db-setup-result ok' : 'db-setup-result bad'}>{outcome.message}</p>}
     </div>
   )

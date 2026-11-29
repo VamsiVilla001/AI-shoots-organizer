@@ -142,6 +142,7 @@ mod generated {
     use std::collections::HashMap;
     use skwad_app_core::models::ModelStatus;
     use skwad_app_core::settings::AppSettings;
+    use skwad_app_core::state::{PremiereJob, PremiereJobFile};
     use skwad_catalogue::{CatalogueGroup, CatalogueMedia};
     use skwad_database::models::*;
     use skwad_database::repo::roster::RosterEntry;

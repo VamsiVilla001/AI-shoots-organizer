@@ -61,13 +61,45 @@ pub struct FsListing {
 #[serde(rename_all = "camelCase")]
 pub struct ListQuery {
     pub path: String,
+    /// What the folder is being picked for. See [`Purpose`].
+    #[serde(default)]
+    pub purpose: Purpose,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RootsQuery {
+    #[serde(default)]
+    pub purpose: Purpose,
+}
+
+/// A folder to read from (a shoot's source: the media roots), or one an
+/// export is written to (the output roots, or the media roots when there are
+/// none). The same rules the commands themselves follow, so the picker never
+/// offers a folder the command would refuse, or refuses one it would accept.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Purpose {
+    #[default]
+    Source,
+    Output,
+}
+
+fn reach_for(state: &ServerState, purpose: Purpose) -> Reach {
+    match purpose {
+        Purpose::Source => state.config.read_reach(),
+        Purpose::Output => state.config.write_reach(),
+    }
 }
 
 /// The places a picker starts from: the configured media roots, or — on a
 /// loopback server with none configured — every drive this machine has. A
 /// share is reached by typing its UNC path into the folder field.
-pub async fn roots(State(state): State<Arc<ServerState>>) -> ApiResult<Json<Vec<FsRoot>>> {
-    let reach = state.config.read_reach();
+pub async fn roots(
+    State(state): State<Arc<ServerState>>,
+    Query(query): Query<RootsQuery>,
+) -> ApiResult<Json<Vec<FsRoot>>> {
+    let reach = reach_for(&state, query.purpose);
     let listing = blocking(move || {
         let roots = match reach {
             Reach::Within(roots) => roots,
@@ -107,7 +139,7 @@ pub async fn list(
     State(state): State<Arc<ServerState>>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Json<FsListing>> {
-    let reach = state.config.read_reach();
+    let reach = reach_for(&state, query.purpose);
     let requested = PathBuf::from(&query.path);
     let listing = blocking(move || {
         let canonical = reach.resolve(&requested)?;

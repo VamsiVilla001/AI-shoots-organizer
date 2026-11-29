@@ -78,7 +78,7 @@ function ExportBody({ shootId, initialGroupIds }: { shootId: number; initialGrou
   }, [exportProgress])
 
   const pickDestination = async () => {
-    const picked = await pickFolder('Choose the destination folder')
+    const picked = await pickFolder('Choose the destination folder', { purpose: 'output' })
     if (picked !== null) setDestination(picked)
   }
 
