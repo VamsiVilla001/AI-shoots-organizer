@@ -1,0 +1,1215 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SKWAD · Target Architecture R2.1</title><style>@font-face{font-family:"Anybody";font-style:normal;font-weight:700 800;src:url(fonts/Anybody.woff2) format("woff2");font-display:swap}
+@font-face{font-family:"Manrope";font-style:normal;font-weight:500 800;src:url(fonts/Manrope.woff2) format("woff2");font-display:swap}
+@font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:500 600;src:url(fonts/JetBrainsMono.woff2) format("woff2");font-display:swap}
+:root{--canvas:#F4F2EE;--surface:#FFFEFC;--ink:#1D1B17;--muted:#716C63;--line:#D9D4CB;--hair:#E3DFD7;--fill:#ECE8E1;--ember:#D95F18;--ember-ink:#A84B10;--ember-wash:#F7E9DC;
+--display:"Anybody","Arial Black",system-ui,sans-serif;--body:"Manrope",system-ui,-apple-system,sans-serif;--mono:"JetBrains Mono",ui-monospace,Consolas,monospace}
+*{box-sizing:border-box}html{scroll-behavior:smooth}
+body{margin:0;background:var(--canvas);color:var(--ink);font:500 15px/1.6 var(--body)}
+header{background:var(--surface);border-bottom:1px solid var(--hair);padding:13px 28px;display:flex;justify-content:space-between;align-items:center;gap:15px;flex-wrap:wrap}
+header .brand{display:flex;align-items:center;gap:12px;text-decoration:none;color:var(--ink)}
+header .brand img{display:block}
+header .brand b{font:600 11px/1 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--muted);border-left:1px solid var(--line);padding-left:12px}
+header span{font:600 11px/1.4 var(--mono);letter-spacing:.08em;color:var(--muted)}
+.layout{max-width:1450px;margin:auto;padding:0 28px;display:grid;grid-template-columns:230px minmax(0,1fr);gap:36px}
+nav{position:sticky;top:0;align-self:start;max-height:100vh;overflow:auto;padding:32px 0}
+nav a{display:block;padding:7px 9px;border-left:1px solid var(--line);text-decoration:none;color:var(--muted);font:600 11px/1.45 var(--mono);letter-spacing:.02em}
+nav a:hover,nav a:focus-visible{border-color:var(--ember);color:var(--ember-ink)}
+main{min-width:0;padding:35px 0 80px}
+.eyebrow{font:600 11px/1.4 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:0 0 10px}
+h1{font:800 clamp(30px,4.4vw,54px)/1.02 var(--display);letter-spacing:-.01em;text-transform:uppercase;margin:0 0 16px}
+h1 em{display:block;font-style:normal;color:var(--ember)}
+.dateline{font:600 12px/1.6 var(--mono);color:var(--muted);letter-spacing:.02em;max-width:100ch;margin:0 0 22px}
+h3{font:800 14px/1.3 var(--display);letter-spacing:.02em;text-transform:uppercase;margin:30px 0 8px}
+h2{font:800 22px/1.2 var(--display);letter-spacing:.01em;text-transform:uppercase;border-top:1px solid var(--line);padding-top:25px;margin:48px 0 14px;scroll-margin-top:15px}
+p{max-width:100ch;margin:10px 0 15px}strong{font-weight:800}a{color:var(--ember-ink)}
+code{font:600 .86em var(--mono);background:var(--fill);padding:2px 4px;border-radius:2px;overflow-wrap:anywhere}
+.changes{background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--ember);border-radius:4px;padding:18px 22px 10px;margin:0 0 8px;max-width:1000px}
+.changes summary{cursor:pointer;font:800 15px/1.4 var(--display);text-transform:uppercase;letter-spacing:.01em;padding-bottom:8px}.changes summary .chip{margin-left:6px}
+.changes ol{margin:10px 0 12px;padding-left:22px}.changes li{margin:0 0 9px;max-width:92ch}
+.chip{display:inline-block;font:600 10px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);border:1px solid var(--line);border-radius:2px;padding:4px 6px;vertical-align:1px;white-space:nowrap}
+.chip.call{color:var(--ember-ink);border-color:var(--ember);background:var(--ember-wash)}
+.tablewrap{overflow:auto;border:1px solid var(--line);border-radius:4px;background:var(--surface);margin:18px 0 22px}
+.tablewrap:focus-visible,.diagram:focus-visible{outline:2px solid var(--ember);outline-offset:2px}
+table{border-collapse:collapse;width:100%;min-width:610px;font-size:13px;line-height:1.5}
+th,td{padding:11px 13px;border-bottom:1px solid var(--hair);text-align:left;vertical-align:top}
+th{background:var(--fill);font:600 10.5px/1.5 var(--mono);text-transform:uppercase;letter-spacing:.06em}
+td:first-child{font-weight:700;min-width:112px}tr:last-child td{border:0}
+.diagram{margin:18px 0;background:var(--surface);border:1px solid var(--line);padding:18px;border-radius:4px;overflow:auto}
+.diagram svg{display:block;width:100%;height:auto;max-width:1000px;margin:auto}
+.diagram svg text{font-family:var(--body);font-weight:600}
+.diagram figcaption{border-top:1px solid var(--hair);padding:12px 0 0;margin-top:12px;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;position:sticky;left:0}
+.diagram .fig{font:600 11px/1.5 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--ink)}
+.diagram .note{font-size:12.5px;color:var(--muted);flex-basis:100%}
+.diagram .scrollhint{display:none;font:600 10.5px/1.5 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--ember-ink)}
+footer{border-top:1px solid var(--line);padding-top:15px;color:var(--muted);font:600 11px/1.5 var(--mono);letter-spacing:.04em}
+@media(max-width:900px){.layout{display:block;padding:0 18px}header{padding:12px 18px}nav{position:static;display:flex;flex-wrap:wrap;max-height:none;padding:16px 0;gap:2px 8px}nav a{padding:4px 7px}main{padding-top:10px}.diagram .scrollhint{display:inline}.changes{padding:16px 16px 8px}}
+@media print{nav,header{display:none}.layout{display:block;padding:0}body{background:white;font-size:11px}h2{break-after:avoid}table{min-width:0;font-size:10px}tr{break-inside:avoid}.diagram{break-inside:avoid}.diagram svg{min-width:0!important}.tablewrap{overflow:visible}.diagram .scrollhint{display:none}}</style></head><body><header><a class="brand" href="#top"><img src="brand/skwad-logo.svg" alt="SKWAD" width="78" height="24"><b>Media Organiser</b></a><span>ARCHITECTURE · VNEXT R2.1 · CORRECTED COPY OF R2 · 17 NOV 2026</span></header><div class="layout"><nav aria-label="Sections"><a href="#s01">01 · Executive decision</a><a href="#s02">02 · Baseline and constraints</a><a href="#s03">03 · High-level design (HLD)</a><a href="#s04">04 · Mandatory OSI model mapping</a><a href="#s05">05 · Network topology and firewall policy</a><a href="#s06">06 · Low-level design (LLD) and module boundaries</a><a href="#s07">07 · API and communication contracts</a><a href="#s08">08 · Storage, local media and cloud archive</a><a href="#s09">09 · Processing pipeline and reliability</a><a href="#s10">10 · Data, consistency and collaboration</a><a href="#s11">11 · Identity, security and privacy</a><a href="#s12">12 · Deployment modes</a><a href="#s13">13 · Non-functional requirements and operations</a><a href="#s14">14 · SDLC migration and acceptance gates</a><a href="#s15">15 · Architecture decisions and blockers</a><a href="#s16">16 · Scaling the business and operations</a><a href="#s17">17 · References and provenance</a></nav><main id="top"><p class="eyebrow">Target architecture · proposed, not built</p><h1>SKWAD Media Organiser <em>Target architecture</em></h1>
+<p class="dateline">VNext R2.1 · corrected copy of R2 · PostgreSQL-first current-release target · 17 November 2026 · Baseline: V2.0 at 1bec6df and server-extraction line</p>
+<details class="changes">
+<summary>What this copy corrects <span class="chip">7 corrections + new section 16</span> <span class="chip call">1 needs your call</span></summary>
+<p>R2 was reviewed on 17 Nov 2026 against the repository and with Jev. Its direction is unchanged. These are the corrections, each marked where it was made.</p>
+<ol>
+<li><strong>Diagrams moved under their own sections.</strong> High-level design is now in 03 (was 01), network zones in 05 (was 04), pipeline in 09 (was 07). Each has a real title and a text description, and the pipeline label that spilled out of its box is shortened.</li>
+<li><strong>Section 11 said "Existing actions".</strong> The IAM actions are planned; none is registered or in the code.</li>
+<li><strong>pgvector is no longer mandatory.</strong> <span class="chip call">Needs your call</span> PostgreSQL stays mandatory. Vectors stay as binary columns matched in Rust, as today, until a benchmark shows the extension is needed. Nothing measured asks for it yet. Sections 01, 08, 10, 12 and decision A04. Say so if it should stay mandatory.</li>
+<li><strong>Two gaps filled in section 10 and 12.</strong> How the <code>faces</code> table divides into the restricted biometric schema, and how human decisions survive loss of the compute host (an off-host backup of the non-biometric data). Both are proposals.</li>
+<li><strong>No fixed ports.</strong> The local PostgreSQL no longer defaults to 5432; it takes a free port and records it. Sections 05 and 12, flows F03 and F10, new decision A11.</li>
+<li><strong>Desktop packaging is now a gate.</strong> A spike on Windows and macOS comes before the PostgreSQL migration is committed. Sections 12 and 14.</li>
+<li><strong>New section 16, scaling the business and operations.</strong> Flow and configuration gaps read from the code, scored with Jev, and what the target does and does not cover; decisions A12–A15 and a seventh delivery phase. References is now section 17.</li>
+<li><strong>Wording matched to the code.</strong> "Blocked" is a worker outcome, not a stored job state. Six baseline numbers were re-checked and match (section 02).</li>
+</ol>
+</details>
+<h2 id="s01">01 · Executive decision</h2>
+
+<p>Adopt a <strong>local-first modular monolith with a network-accessible media asset API, isolated local compute, and a separate cloud trust/transfer boundary</strong>. One Rust application core supports standalone desktop, NAS team server and independent desktops exchanging catalogues. PostgreSQL is mandatory in this release in every operational deployment; SQLite is a legacy migration input only, not a runtime backend. Face vectors are stored in PostgreSQL as plain binary columns and matched in Rust memory, as they are today; the pgvector extension is switched on per deployment only once a benchmark shows it is needed (decision A04). A portable catalogue may retain its existing internal format for compatibility, but it is not an operational database. Do not introduce mandatory Kubernetes, Redis, a message broker or microservices for the initial release. The OSI model is a mandatory design and operational review for every network connection, not seven artificial software services. All target details below are proposed, not implemented.</p>
+<div class="tablewrap" tabindex="0" role="group" aria-label="Table, scrolls sideways on narrow screens"><table>
+<thead>
+<tr>
+  <th>Plane</th>
+  <th>Responsibility</th>
+  <th>Default transport</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Control</td>
+  <td>Search, review, permissions, jobs and metadata</td>
+  <td>HTTPS REST + JSON</td>
+</tr>
+<tr>
+  <td>Event</td>
+  <td>Progress, status, invalidation</td>
+  <td>SSE over HTTPS; durable internal events</td>
+</tr>
+<tr>
+  <td>Media</td>
+  <td>Original reads, previews, authorised exports</td>
+  <td>Local filesystem, SMB 3.x or NFSv4.1+; HTTPS byte ranges to clients</td>
+</tr>
+<tr>
+  <td>Compute</td>
+  <td>Decode, detect, embed, cluster, proxy and export</td>
+  <td>Rust interfaces, local IPC where isolated</td>
+</tr>
+<tr>
+  <td>Trust / cloud</td>
+  <td>IAM, catalogue signing, key rewrap, archive and transfer</td>
+  <td>HTTPS; Drive adapter contract pending</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="s02">02 · Baseline and constraints</h2>
+
+<p>Source: supplied <code>index.html</code>, sections 01–14. Counts are reported by that document. For this corrected copy six were re-checked against the code on 17 Nov 2026 and match: 3 attempts per job, 2 background workers, 4 inference threads, the eight job priorities, 20 tables and the catalogue encryption suite. The test count, route count, merge conflicts and GPU timings were not re-run. V2.0 has 276 passing library tests, 20 database tables and migrations through 008. The server line contains app-core, 59 HTTP routes, an SSE transport and a thin Tauri shell, but lacks V2.0 catalogue/backend and recent media changes. The 18 August fork has 34 conflicts in a dry-run merge; the result has not been compiled. Preserve RAW decoding, ratings, manual face boxes, video sample frames, confirmed labels, encrypted catalogues and export flows. Existing GPU measurements (RTX 3070 Ti): 36 ms/image detection, 5.9 ms/face embedding; not system throughput. Retain DirectML, CoreML, CPU and opt-in CUDA provider seams.</p>
+<p>Non-negotiable: original files are read-only; derived caches are separate; embeddings never leave the compute host; portable catalogues contain no embeddings; human decisions outrank recognition reruns; no database data directory on a shared SMB/NFS media mount. In NAS team mode, inference runs on the trusted server beside the NAS and embeddings stay on that server, not on individual browser devices. Source policy must explicitly approve that deployment boundary.</p>
+<h2 id="s03">03 · High-level design (HLD)</h2>
+<figure class="diagram" tabindex="0" role="group" aria-label="Figure 1: High-level design"><svg viewBox="0.00 0.00 649.54 530.04" role="img" aria-labelledby="fig1-t fig1-d" style="min-width:520px" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g class="graph" id="graph-HLD" transform="scale(1 1) rotate(0) translate(11.52 518.52)">
+<title id="fig1-t">High-level design of the target architecture</title>
+<desc id="fig1-d">Three clients (the Tauri desktop, a browser for the team, and GrapiX or other apps) reach a client transport or HTTPS ingress, which leads to skwad-server and then to the Rust application core. The core uses PostgreSQL for metadata, jobs and the outbox, a local CPU and GPU worker, and storage adapters. The adapters read NAS or local originals and, once its interface is known, SKWAD Drive. The core calls a cloud trust backend that signs and rewraps packages; the server and the trust backend both call SKWAD OS IAM.</desc>
+<!-- Desktop -->
+<g class="node" id="node1">
+<path d="M191.5,-507C191.5,-507 129.5,-507 129.5,-507 123.5,-507 117.5,-501 117.5,-495 117.5,-495 117.5,-483 117.5,-483 117.5,-477 123.5,-471 129.5,-471 129.5,-471 191.5,-471 191.5,-471 197.5,-471 203.5,-477 203.5,-483 203.5,-483 203.5,-495 203.5,-495 203.5,-501 197.5,-507 191.5,-507" fill="#fffefc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="160.5" y="-486.2">Tauri desktop</text>
+</g>
+<!-- Gateway -->
+<g class="node" id="node4">
+<path d="M349,-425C349,-425 194,-425 194,-425 188,-425 182,-419 182,-413 182,-413 182,-401 182,-401 182,-395 188,-389 194,-389 194,-389 349,-389 349,-389 355,-389 361,-395 361,-401 361,-401 361,-413 361,-413 361,-419 355,-425 349,-425" fill="#f7e9dc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="271.5" y="-404.2">Client transport / HTTPS ingress</text>
+</g>
+<!-- Desktop&#45;&gt;Gateway -->
+<g class="edge" id="edge1">
+<path d="M169.64,-470.88C175.25,-461.66 183.14,-450.64 192.5,-443 199.44,-437.33 207.45,-432.4 215.65,-428.17" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="217.11,-429.99 221.94,-425.08 215.1,-425.9 217.11,-429.99" stroke="#716c63"></polygon>
+<text font-family="Arial" font-size="9.00" text-anchor="middle" x="229.5" y="-445.8">loopback / HTTPS</text>
+</g>
+<!-- Browser -->
+<g class="node" id="node2">
+<path d="M307.5,-507C307.5,-507 235.5,-507 235.5,-507 229.5,-507 223.5,-501 223.5,-495 223.5,-495 223.5,-483 223.5,-483 223.5,-477 229.5,-471 235.5,-471 235.5,-471 307.5,-471 307.5,-471 313.5,-471 319.5,-477 319.5,-483 319.5,-483 319.5,-495 319.5,-495 319.5,-501 313.5,-507 307.5,-507" fill="#fffefc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="271.5" y="-486.2">Browser / team</text>
+</g>
+<!-- Browser&#45;&gt;Gateway -->
+<g class="edge" id="edge2">
+<path d="M271.5,-470.64C271.5,-459.24 271.5,-444.18 271.5,-431.69" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="273.78,-431.55 271.5,-425.05 269.23,-431.55 273.78,-431.55" stroke="#716c63"></polygon>
+</g>
+<!-- GrapiX -->
+<g class="node" id="node3">
+<path d="M443.5,-507C443.5,-507 351.5,-507 351.5,-507 345.5,-507 339.5,-501 339.5,-495 339.5,-495 339.5,-483 339.5,-483 339.5,-477 345.5,-471 351.5,-471 351.5,-471 443.5,-471 443.5,-471 449.5,-471 455.5,-477 455.5,-483 455.5,-483 455.5,-495 455.5,-495 455.5,-501 449.5,-507 443.5,-507" fill="#fffefc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="397.5" y="-486.2">GrapiX / other apps</text>
+</g>
+<!-- GrapiX&#45;&gt;Gateway -->
+<g class="edge" id="edge3">
+<path d="M370.47,-470.84C351.04,-458.5 324.74,-441.8 304.14,-428.72" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="305.19,-426.7 298.49,-425.13 302.75,-430.54 305.19,-426.7" stroke="#716c63"></polygon>
+</g>
+<!-- API -->
+<g class="node" id="node5">
+<path d="M383.5,-352C383.5,-352 159.5,-352 159.5,-352 153.5,-352 147.5,-346 147.5,-340 147.5,-340 147.5,-328 147.5,-328 147.5,-322 153.5,-316 159.5,-316 159.5,-316 383.5,-316 383.5,-316 389.5,-316 395.5,-322 395.5,-328 395.5,-328 395.5,-340 395.5,-340 395.5,-346 389.5,-352 383.5,-352" fill="#fffefc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="271.5" y="-331.2">skwad-server | REST · SSE · media streaming</text>
+</g>
+<!-- Gateway&#45;&gt;API -->
+<g class="edge" id="edge4">
+<path d="M271.5,-388.81C271.5,-379.74 271.5,-368.48 271.5,-358.6" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="273.78,-358.53 271.5,-352.03 269.23,-358.53 273.78,-358.53" stroke="#716c63"></polygon>
+</g>
+<!-- Core -->
+<g class="node" id="node6">
+<path d="M398.5,-279C398.5,-279 144.5,-279 144.5,-279 138.5,-279 132.5,-273 132.5,-267 132.5,-267 132.5,-255 132.5,-255 132.5,-249 138.5,-243 144.5,-243 144.5,-243 398.5,-243 398.5,-243 404.5,-243 410.5,-249 410.5,-255 410.5,-255 410.5,-267 410.5,-267 410.5,-273 404.5,-279 398.5,-279" fill="#f7e9dc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="271.5" y="-258.2">Rust app-core | commands · policy · job orchestration</text>
+</g>
+<!-- API&#45;&gt;Core -->
+<g class="edge" id="edge5">
+<path d="M271.5,-315.81C271.5,-306.74 271.5,-295.48 271.5,-285.6" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="273.78,-285.53 271.5,-279.03 269.23,-285.53 273.78,-285.53" stroke="#716c63"></polygon>
+</g>
+<!-- IAM -->
+<g class="node" id="node13">
+<path d="M581.5,-38C581.5,-38 501.5,-38 501.5,-38 495.5,-38 489.5,-32 489.5,-26 489.5,-26 489.5,-12 489.5,-12 489.5,-6 495.5,0 501.5,0 501.5,0 581.5,0 581.5,0 587.5,0 593.5,-6 593.5,-12 593.5,-12 593.5,-26 593.5,-26 593.5,-32 587.5,-38 581.5,-38" fill="#fffefc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="541.5" y="-22.2">SKWAD OS IAM</text>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="541.5" y="-10.2">OIDC · policy</text>
+</g>
+<!-- API&#45;&gt;IAM -->
+<g class="edge" id="edge13">
+<path d="M341.95,-315.92C405,-297.62 496.75,-263.21 558.5,-206 601.87,-165.82 635.34,-138.1 611.5,-84 604.11,-67.24 589.93,-52.96 576.25,-42.17" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="577.4,-40.19 570.85,-38.06 574.64,-43.81 577.4,-40.19" stroke="#716c63"></polygon>
+<text font-family="Arial" font-size="9.00" text-anchor="middle" x="611.5" y="-184.8">HTTPS</text>
+</g>
+<!-- Meta -->
+<g class="node" id="node7">
+<path d="M127,-206C127,-206 12,-206 12,-206 6,-206 0,-200 0,-194 0,-194 0,-180 0,-180 0,-174 6,-168 12,-168 12,-168 127,-168 127,-168 133,-168 139,-174 139,-180 139,-180 139,-194 139,-194 139,-200 133,-206 127,-206" fill="#fffefc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="69.5" y="-190.2">PostgreSQL</text>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="69.5" y="-178.2">metadata · jobs · outbox</text>
+</g>
+<!-- Core&#45;&gt;Meta -->
+<g class="edge" id="edge6">
+<path d="M223.63,-242.94C194.55,-232.57 157.25,-219.28 126.63,-208.36" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="127.09,-206.11 120.2,-206.07 125.56,-210.4 127.09,-206.11" stroke="#716c63"></polygon>
+</g>
+<!-- Work -->
+<g class="node" id="node8">
+<path d="M285.5,-206C285.5,-206 171.5,-206 171.5,-206 165.5,-206 159.5,-200 159.5,-194 159.5,-194 159.5,-180 159.5,-180 159.5,-174 165.5,-168 171.5,-168 171.5,-168 285.5,-168 285.5,-168 291.5,-168 297.5,-174 297.5,-180 297.5,-180 297.5,-194 297.5,-194 297.5,-200 291.5,-206 285.5,-206" fill="#fffefc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="228.5" y="-190.2">Local CPU/GPU worker</text>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="228.5" y="-178.2">AI · decode · proxy</text>
+</g>
+<!-- Core&#45;&gt;Work -->
+<g class="edge" id="edge7">
+<path d="M261.31,-242.94C255.79,-233.69 248.87,-222.11 242.82,-211.97" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="244.66,-210.61 239.37,-206.2 240.75,-212.95 244.66,-210.61" stroke="#716c63"></polygon>
+</g>
+<!-- Store -->
+<g class="node" id="node9">
+<path d="M475,-206C475,-206 330,-206 330,-206 324,-206 318,-200 318,-194 318,-194 318,-180 318,-180 318,-174 324,-168 330,-168 330,-168 475,-168 475,-168 481,-168 487,-174 487,-180 487,-180 487,-194 487,-194 487,-200 481,-206 475,-206" fill="#fffefc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="402.5" y="-190.2">Storage adapters</text>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="402.5" y="-178.2">read · cache · export · transfer</text>
+</g>
+<!-- Core&#45;&gt;Store -->
+<g class="edge" id="edge8">
+<path d="M302.55,-242.94C320.78,-232.91 344.01,-220.15 363.48,-209.45" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="364.79,-211.32 369.39,-206.2 362.6,-207.34 364.79,-211.32" stroke="#716c63"></polygon>
+</g>
+<!-- Trust -->
+<g class="node" id="node12">
+<path d="M589,-122C589,-122 494,-122 494,-122 488,-122 482,-116 482,-110 482,-110 482,-96 482,-96 482,-90 488,-84 494,-84 494,-84 589,-84 589,-84 595,-84 601,-90 601,-96 601,-96 601,-110 601,-110 601,-116 595,-122 589,-122" fill="#fffefc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="541.5" y="-106.2">Cloud trust backend</text>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="541.5" y="-94.2">sign · rewrap</text>
+</g>
+<!-- Core&#45;&gt;Trust -->
+<g class="edge" id="edge11">
+<path d="M410.64,-247.82C441.85,-239.66 472.95,-226.64 497.5,-206 520.88,-186.35 532.17,-151.97 537.38,-128.62" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="539.65,-128.87 538.76,-122.04 535.2,-127.94 539.65,-128.87" stroke="#716c63"></polygon>
+<text font-family="Arial" font-size="9.00" text-anchor="middle" x="538.5" y="-184.8">HTTPS</text>
+</g>
+<!-- NAS -->
+<g class="node" id="node10">
+<path d="M311,-122C311,-122 216,-122 216,-122 210,-122 204,-116 204,-110 204,-110 204,-96 204,-96 204,-90 210,-84 216,-84 216,-84 311,-84 311,-84 317,-84 323,-90 323,-96 323,-96 323,-110 323,-110 323,-116 317,-122 311,-122" fill="#fffefc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="263.5" y="-106.2">NAS / local originals</text>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="263.5" y="-94.2">read-only</text>
+</g>
+<!-- Store&#45;&gt;NAS -->
+<g class="edge" id="edge9">
+<path d="M371.65,-167.8C350.51,-155.33 322.36,-138.72 300.08,-125.58" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="301.02,-123.49 294.26,-122.15 298.7,-127.41 301.02,-123.49" stroke="#716c63"></polygon>
+<text font-family="Arial" font-size="9.00" text-anchor="middle" x="363" y="-142.8">SMB / NFS</text>
+</g>
+<!-- Drive -->
+<g class="node" id="node11">
+<path d="M450,-122C450,-122 355,-122 355,-122 349,-122 343,-116 343,-110 343,-110 343,-96 343,-96 343,-90 349,-84 355,-84 355,-84 450,-84 450,-84 456,-84 462,-90 462,-96 462,-96 462,-110 462,-110 462,-116 456,-122 450,-122" fill="#fffefc" stroke="#a39b8f" stroke-dasharray="5,2"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="402.5" y="-106.2">SKWAD Drive</text>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="402.5" y="-94.2">archive API pending</text>
+</g>
+<!-- Store&#45;&gt;Drive -->
+<g class="edge" id="edge10">
+<path d="M402.5,-167.8C402.5,-156.34 402.5,-141.38 402.5,-128.83" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="404.78,-128.65 402.5,-122.15 400.23,-128.65 404.78,-128.65" stroke="#716c63"></polygon>
+<text font-family="Arial" font-size="9.00" text-anchor="middle" x="439" y="-142.8">HTTPS, proposed</text>
+</g>
+<!-- Trust&#45;&gt;IAM -->
+<g class="edge" id="edge12">
+<path d="M541.5,-83.8C541.5,-72.34 541.5,-57.38 541.5,-44.83" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="543.78,-44.65 541.5,-38.15 539.23,-44.65 543.78,-44.65" stroke="#716c63"></polygon>
+<text font-family="Arial" font-size="9.00" text-anchor="middle" x="556.5" y="-58.8">HTTPS</text>
+</g>
+</g>
+</svg>
+<figcaption><span class="fig">Fig 1 · High-level design</span><span class="scrollhint">Scroll sideways for the whole diagram</span><span class="note">Target design: nothing here is built as drawn. Section 02 lists what exists today. Dashed outline: interface not yet known.</span></figcaption></figure>
+
+<p><strong>Flow:</strong> Clients → ingress / loopback → skwad-server → app-core → PostgreSQL, compute and storage adapters; trust backend → IAM.</p>
+<p>Cloud is not required for local ingest, review or preview. A remote user reaches the team API through a VPN or approved private access gateway, never public SMB/NFS. The cloud trust backend is separate from the local media server. NAS is a source of original bytes, not a database or compute requirement. Media Organiser exposes restricted asset APIs; GrapiX and thumbnail applications are consumers, not direct clients of the database or biometric engine.</p>
+<h2 id="s04">04 · Mandatory OSI model mapping</h2>
+
+<div class="tablewrap" tabindex="0" role="group" aria-label="Table, scrolls sideways on narrow screens"><table>
+<thead>
+<tr>
+  <th>Layer</th>
+  <th>Network standards and mechanisms</th>
+  <th>Implementation and test gate</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>L1 Physical</td>
+  <td>Ethernet, fibre, Wi-Fi, NIC, switches' physical ports</td>
+  <td>Recommend wired 2.5/10 GbE for media hosts where measured demand warrants; 1 GbE baseline can be tested. Verify link rate, errors, cabling and sustained throughput.</td>
+</tr>
+<tr>
+  <td>L2 Data link</td>
+  <td>Ethernet 802.3, Wi-Fi 802.11, MAC, 802.1Q VLAN</td>
+  <td>Managed switch; isolate user, application, storage and management networks. Test VLAN tagging, MTU consistency and isolation.</td>
+</tr>
+<tr>
+  <td>L3 Network</td>
+  <td>IPv4/IPv6, routing, ICMP, IP firewall, VPN</td>
+  <td>Private subnets; explicit routing/ACL; DHCP reservations or static server IP; no public NAS exposure. Test routes, DNS reachability and ICMP/PMTU where permitted.</td>
+</tr>
+<tr>
+  <td>L4 Transport</td>
+  <td>TCP for HTTPS, SMB, NFS and database; UDP/TCP for DNS; UDP NTP</td>
+  <td>Allow only specified ports; connection pooling, deadlines, backpressure and bounded retries. Test refused ports, packet loss and reconnection.</td>
+</tr>
+<tr>
+  <td>L5 Session (conceptual)</td>
+  <td>Application sessions, connection lifecycle, stream reconnect, job/transfer leases</td>
+  <td>Session expiry, SSE cursor recovery and resumable transfer state; test token expiry, network loss and restart.</td>
+</tr>
+<tr>
+  <td>L6 Presentation (conceptual)</td>
+  <td>TLS, UTF-8 JSON, media codecs, authenticated encryption</td>
+  <td>TLS 1.3 preferred, 1.2 only if required; validate certificates; schema/codec checks; preserve .skwad encryption/signature. Test corrupt payloads and untrusted certs.</td>
+</tr>
+<tr>
+  <td>L7 Application</td>
+  <td>HTTP/REST, SSE, PostgreSQL wire protocol, SMB, NFS, DNS, OIDC/OAuth, Drive API</td>
+  <td>Versioned contract, auth, rate limits, permissions and audit. Test API schema, denied access and interrupted downloads.</td>
+</tr>
+</tbody>
+</table></div>
+<p>OSI is a reference model; modern TCP/IP protocols span layers. TLS and session controls are mapped functionally, not claimed as exact OSI-layer protocols. DNS, SMB and NFS are application protocols even though used by infrastructure. Local IPC and filesystem access do not traverse network layers; record L1–L4 as not applicable for those flows. Do not require remote traffic just to satisfy OSI.</p>
+<p><strong>Mandatory networking design gate:</strong> Each new flow must document source/destination, trust zone, OSI/TCP-IP mapping, protocol/version, port, authentication, encryption, permitted initiator, timeout, retry/idempotency, capacity, observability and failure test. No unmanaged network listener or undocumented firewall exception may ship.</p>
+<h2 id="s05">05 · Network topology and firewall policy</h2>
+<figure class="diagram" tabindex="0" role="group" aria-label="Figure 2: Network zones"><svg viewBox="0.00 0.00 433.54 337.04" role="img" aria-labelledby="fig2-t fig2-d" style="min-width:440px" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g class="graph" id="graph-NET" transform="scale(1 1) rotate(0) translate(11.52 325.52)">
+<title id="fig2-t">Network zones and firewall</title>
+<desc id="fig2-d">Client VLAN, remote-access VPN and management VLAN all pass through a managed layer-3 firewall that denies by default. The firewall allows scoped API and admin traffic to the application VLAN. The application VLAN reaches the storage VLAN holding the read-only NAS on TCP 445 or 2049, and approved cloud endpoints (IAM, trust backend, Drive) on TCP 443 through an egress policy.</desc>
+<!-- Client -->
+<g class="node" id="node1">
+<path d="M95,-314C95,-314 12,-314 12,-314 6,-314 0,-308 0,-302 0,-302 0,-288 0,-288 0,-282 6,-276 12,-276 12,-276 95,-276 95,-276 101,-276 107,-282 107,-288 107,-288 107,-302 107,-302 107,-308 101,-314 95,-314" fill="#fffefc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="53.5" y="-298.2">VLAN 10 · clients</text>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="53.5" y="-286.2">10.60.10.0/24</text>
+</g>
+<!-- FW -->
+<g class="node" id="node4">
+<path d="M251,-230C251,-230 126,-230 126,-230 120,-230 114,-224 114,-218 114,-218 114,-204 114,-204 114,-198 120,-192 126,-192 126,-192 251,-192 251,-192 257,-192 263,-198 263,-204 263,-204 263,-218 263,-218 263,-224 257,-230 251,-230" fill="#f7e9dc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="188.5" y="-214.2">Managed L3 firewall / ACL</text>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="188.5" y="-202.2">Default deny</text>
+</g>
+<!-- Client&#45;&gt;FW -->
+<g class="edge" id="edge1">
+<path d="M83.46,-275.8C104,-263.33 131.33,-246.72 152.97,-233.58" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="154.25,-235.47 158.62,-230.15 151.89,-231.58 154.25,-235.47" stroke="#716c63"></polygon>
+<text font-family="Arial" font-size="9.00" text-anchor="middle" x="148" y="-250.8">TCP 443</text>
+</g>
+<!-- VPN -->
+<g class="node" id="node2">
+<path d="M238,-313C238,-313 139,-313 139,-313 133,-313 127,-307 127,-301 127,-301 127,-289 127,-289 127,-283 133,-277 139,-277 139,-277 238,-277 238,-277 244,-277 250,-283 250,-289 250,-289 250,-301 250,-301 250,-307 244,-313 238,-313" fill="#fffefc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="188.5" y="-292.2">Remote access VPN</text>
+</g>
+<!-- VPN&#45;&gt;FW -->
+<g class="edge" id="edge2">
+<path d="M188.5,-276.61C188.5,-265.11 188.5,-249.84 188.5,-237.04" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="190.78,-236.72 188.5,-230.22 186.23,-236.72 190.78,-236.72" stroke="#716c63"></polygon>
+<text font-family="Arial" font-size="9.00" text-anchor="middle" x="216.5" y="-250.8">authenticated</text>
+</g>
+<!-- Admin -->
+<g class="node" id="node3">
+<path d="M398.5,-314C398.5,-314 282.5,-314 282.5,-314 276.5,-314 270.5,-308 270.5,-302 270.5,-302 270.5,-288 270.5,-288 270.5,-282 276.5,-276 282.5,-276 282.5,-276 398.5,-276 398.5,-276 404.5,-276 410.5,-282 410.5,-288 410.5,-288 410.5,-302 410.5,-302 410.5,-308 404.5,-314 398.5,-314" fill="#fffefc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="340.5" y="-298.2">VLAN 40 · management</text>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="340.5" y="-286.2">10.60.40.0/24</text>
+</g>
+<!-- Admin&#45;&gt;FW -->
+<g class="edge" id="edge3">
+<path d="M306.77,-275.8C283.37,-263.18 252.13,-246.32 227.63,-233.11" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="228.68,-231.09 221.88,-230.01 226.52,-235.09 228.68,-231.09" stroke="#716c63"></polygon>
+<text font-family="Arial" font-size="9.00" text-anchor="middle" x="306.5" y="-250.8">restricted admin</text>
+</g>
+<!-- App -->
+<g class="node" id="node5">
+<path d="M261.5,-146C261.5,-146 115.5,-146 115.5,-146 109.5,-146 103.5,-140 103.5,-134 103.5,-134 103.5,-108 103.5,-108 103.5,-102 109.5,-96 115.5,-96 115.5,-96 261.5,-96 261.5,-96 267.5,-96 273.5,-102 273.5,-108 273.5,-108 273.5,-134 273.5,-134 273.5,-140 267.5,-146 261.5,-146" fill="#fffefc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="188.5" y="-130.2">VLAN 20 · apps</text>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="188.5" y="-118.2">10.60.20.0/24</text>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="188.5" y="-106.2">HTTPS ingress → private core</text>
+</g>
+<!-- FW&#45;&gt;App -->
+<g class="edge" id="edge4">
+<path d="M188.5,-191.77C188.5,-180.53 188.5,-165.84 188.5,-152.84" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="190.78,-152.72 188.5,-146.22 186.23,-152.72 190.78,-152.72" stroke="#716c63"></polygon>
+<text font-family="Arial" font-size="9.00" text-anchor="middle" x="246" y="-166.8">allow API / admin as scoped</text>
+</g>
+<!-- NAS -->
+<g class="node" id="node6">
+<path d="M162,-50C162,-50 57,-50 57,-50 51,-50 45,-44 45,-38 45,-38 45,-12 45,-12 45,-6 51,0 57,0 57,0 162,0 162,0 168,0 174,-6 174,-12 174,-12 174,-38 174,-38 174,-44 168,-50 162,-50" fill="#fffefc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="109.5" y="-34.2">VLAN 30 · storage</text>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="109.5" y="-22.2">10.60.30.0/24</text>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="109.5" y="-10.2">NAS read-only source</text>
+</g>
+<!-- App&#45;&gt;NAS -->
+<g class="edge" id="edge5">
+<path d="M153.43,-95.81C146.99,-90.41 140.68,-84.38 135.5,-78 130.23,-71.51 125.65,-63.78 121.86,-56.29" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="123.74,-54.95 118.87,-50.08 119.64,-56.93 123.74,-54.95" stroke="#716c63"></polygon>
+<text font-family="Arial" font-size="9.00" text-anchor="middle" x="189" y="-70.8">via ACL: TCP 445 or 2049</text>
+</g>
+<!-- Cloud -->
+<g class="node" id="node7">
+<path d="M329,-44C329,-44 206,-44 206,-44 200,-44 194,-38 194,-32 194,-32 194,-18 194,-18 194,-12 200,-6 206,-6 206,-6 329,-6 329,-6 335,-6 341,-12 341,-18 341,-18 341,-32 341,-32 341,-38 335,-44 329,-44" fill="#fffefc" stroke="#a39b8f" stroke-dasharray="5,2"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="267.5" y="-28.2">Approved cloud endpoints</text>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="267.5" y="-16.2">IAM · Trust · Drive</text>
+</g>
+<!-- App&#45;&gt;Cloud -->
+<g class="edge" id="edge6">
+<path d="M225.37,-95.86C231.93,-90.5 238.32,-84.47 243.5,-78 250.07,-69.8 255.3,-59.52 259.18,-50.26" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="261.36,-50.94 261.66,-44.06 257.14,-49.26 261.36,-50.94" stroke="#716c63"></polygon>
+<text font-family="Arial" font-size="9.00" text-anchor="middle" x="304" y="-70.8">via egress policy: TCP 443</text>
+</g>
+</g>
+</svg>
+<figcaption><span class="fig">Fig 2 · Network zones</span><span class="scrollhint">Scroll sideways for the whole diagram</span><span class="note">Target design: nothing here is built as drawn. Section 02 lists what exists today. Addresses are examples. Dashed outline: outside the local network.</span></figcaption></figure>
+
+<p><strong>Flow:</strong> Clients / VPN → firewall → application ingress → storage VLAN or approved cloud egress; admin access restricted.</p>
+<p>Example addressing only; change to avoid overlaps with existing office networks. VLAN 10 clients (10.60.10.0/24); VLAN 20 apps (10.60.20.0/24); VLAN 30 storage (10.60.30.0/24); VLAN 40 management (10.60.40.0/24). Optional GPU worker subzone only for non-biometric workloads until data-boundary policy changes. Use internal DNS records, e.g. organiser.internal.example (placeholder, not a real deployed domain), DHCP reservations for hosts, internal CA or approved trusted certificate, NTP and deny-by-default inter-VLAN ACLs. Remote VPN subnet routes only to API and authorised admin endpoints. DNS and NTP are infrastructure dependencies; internet egress uses an allowlist/proxy where feasible. Prefer standard MTU initially; jumbo frames only after end-to-end validation.</p>
+<div class="tablewrap" tabindex="0" role="group" aria-label="Table, scrolls sideways on narrow screens"><table>
+<thead>
+<tr>
+  <th>ID</th>
+  <th>Initiator → destination</th>
+  <th>L7 protocol / L4 transport and destination port</th>
+  <th>Security / policy</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>F01</td>
+  <td>Tauri → local server</td>
+  <td>HTTP/SSE TCP OS-assigned loopback port, or Tauri IPC</td>
+  <td>127.0.0.1 / ::1 only; per-launch secret, origin/Host checks; no LAN listener</td>
+</tr>
+<tr>
+  <td>F02</td>
+  <td>Browser/Tauri/GrapiX → ingress</td>
+  <td>HTTPS REST/SSE/range TCP 443</td>
+  <td>Authenticated client; object-level permission; no direct DB/NAS</td>
+</tr>
+<tr>
+  <td>F03</td>
+  <td>Ingress → skwad-server</td>
+  <td>HTTP over Unix socket, or private loopback TCP on an OS-assigned or configured port that is recorded for the ingress to read</td>
+  <td>Same host only for plaintext; cross-host requires TLS and service identity</td>
+</tr>
+<tr>
+  <td>F04</td>
+  <td>Server or standalone host → NAS</td>
+  <td>SMB 3.x TCP 445 <strong>or</strong> NFSv4.1+ TCP 2049</td>
+  <td>Per-host allowlist; least-privilege read-only account/export; SMB signing/encryption or NFS Kerberos privacy for sensitive shares</td>
+</tr>
+<tr>
+  <td>F05</td>
+  <td>Compute host → IAM</td>
+  <td>HTTPS TCP 443</td>
+  <td>Registered OIDC client; PKCE; token audience and issuer checks; verified IAM action call</td>
+</tr>
+<tr>
+  <td>F06</td>
+  <td>Compute host → trust backend</td>
+  <td>HTTPS TCP 443</td>
+  <td>Per-user publish/load authorisation; no shared production token</td>
+</tr>
+<tr>
+  <td>F07</td>
+  <td>Trust backend → IAM</td>
+  <td>HTTPS TCP 443</td>
+  <td>Protected service key and server-defined resource; least privilege</td>
+</tr>
+<tr>
+  <td>F08</td>
+  <td>Transfer worker → SKWAD Drive</td>
+  <td>HTTPS TCP 443 proposed</td>
+  <td>Auth, upload lifecycle and endpoint pending Drive contract; encrypted packages</td>
+</tr>
+<tr>
+  <td>F09</td>
+  <td>Transfer worker → object endpoint</td>
+  <td>HTTPS TCP 443 conditional</td>
+  <td>Only approved Drive-provided endpoints; scoped short-lived signed URLs if supported</td>
+</tr>
+<tr>
+  <td>F10</td>
+  <td>Server → PostgreSQL (required)</td>
+  <td>PostgreSQL wire protocol. Standalone: an OS-assigned free loopback port, recorded in the app state file. Team server: Unix socket, or a configured port on the private interface. PostgreSQL's own default of 5432 is never relied on</td>
+  <td>Same-host socket or loopback by default; private application subnet only for approved non-biometric DB; TLS verify-full for TCP across hosts; SCRAM-SHA-256 and separate DB roles; no client access</td>
+</tr>
+<tr>
+  <td>F11</td>
+  <td>Local worker → core</td>
+  <td>Rust call / named pipe / Unix socket</td>
+  <td>Host OS ACL, job capability, no external network</td>
+</tr>
+<tr>
+  <td>F12</td>
+  <td>Hosts → approved DNS / NTP</td>
+  <td>DNS UDP/TCP 53; NTP UDP 123</td>
+  <td>Internal resolvers/time servers only; external DNS alternatives by policy</td>
+</tr>
+<tr>
+  <td>F13</td>
+  <td>Hosts → telemetry collector (optional)</td>
+  <td>OTLP HTTPS TCP 443 or gRPC TLS TCP 4317</td>
+  <td>Private collector; redact faces, paths, keys and tokens</td>
+</tr>
+<tr>
+  <td>F14</td>
+  <td>Admin → management host</td>
+  <td>SSH TCP 22 or RDP TCP 3389 when required</td>
+  <td>Management VLAN/VPN only, MFA at access gateway, audit</td>
+</tr>
+<tr>
+  <td>F15</td>
+  <td>Remote user → VPN gateway</td>
+  <td>VPN protocol/port per approved product</td>
+  <td>MFA; access to ingress only; do not expose file-share ports</td>
+</tr>
+</tbody>
+</table></div>
+<p>Only enable flows used by the selected mode. Team ingress has a stable DNS name and standard 443; internal services use configured/discovered ports. Desktop uses ephemeral ports, no fixed application port. This follows the project rule that nothing it starts may depend on a fixed port, because several applications run on the same computer: every listener the app starts on a user's machine (the local server and, in standalone mode, the local PostgreSQL) asks the operating system for a free port and records it in the app's state file for its own clients to read. PostgreSQL 18 documents 5432 as its default port and creates no Unix socket by default on Windows, so the standalone installer must set the port itself. Recorded exceptions: the team ingress on 443, the development server on 1420 and the trust backend's default bind of 127.0.0.1:8787, which <code>SKWAD_BACKEND_BIND</code> overrides. Linux/Windows/macOS packaging must ensure bind scope and port ownership. Established response traffic is allowed statefully; all unsolicited inbound traffic is denied by default.</p>
+<h2 id="s06">06 · Low-level design (LLD) and module boundaries</h2>
+<figure class="diagram" tabindex="0" role="group" aria-label="Figure 3: Module boundaries"><svg viewBox="0.00 0.00 515.54 433.04" role="img" aria-labelledby="fig3-t fig3-d" style="min-width:520px" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g class="graph" id="graph-MODULES" transform="scale(1 1) rotate(0) translate(11.52 421.52)">
+<title id="fig3-t">Module boundaries</title>
+<desc id="fig3-d">React, Tauri or an external API client calls the transport adapters in skwad-server, which call the application use cases in skwad-app-core. Use cases drive three groups of domain modules: media, video and export; detection, recognition and clustering; catalogue and collaboration. The domain modules depend on ports (Repository, SourceReader, BlobStore, Authorizer, ProgressSink), which are implemented by a PostgreSQL adapter, local, NAS and Drive adapters, and an IAM and trust adapter.</desc>
+<!-- UI -->
+<g class="node" id="node1">
+<path d="M315,-410C315,-410 160,-410 160,-410 154,-410 148,-404 148,-398 148,-398 148,-386 148,-386 148,-380 154,-374 160,-374 160,-374 315,-374 315,-374 321,-374 327,-380 327,-386 327,-386 327,-398 327,-398 327,-404 321,-410 315,-410" fill="#fffefc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="237.5" y="-389.2">React / Tauri / external API client</text>
+</g>
+<!-- HTTP -->
+<g class="node" id="node2">
+<path d="M319.5,-337C319.5,-337 155.5,-337 155.5,-337 149.5,-337 143.5,-331 143.5,-325 143.5,-325 143.5,-313 143.5,-313 143.5,-307 149.5,-301 155.5,-301 155.5,-301 319.5,-301 319.5,-301 325.5,-301 331.5,-307 331.5,-313 331.5,-313 331.5,-325 331.5,-325 331.5,-331 325.5,-337 319.5,-337" fill="#fffefc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="237.5" y="-316.2">Transport adapters · skwad-server</text>
+</g>
+<!-- UI&#45;&gt;HTTP -->
+<g class="edge" id="edge1">
+<path d="M237.5,-373.81C237.5,-364.74 237.5,-353.48 237.5,-343.6" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="239.78,-343.53 237.5,-337.03 235.23,-343.53 239.78,-343.53" stroke="#716c63"></polygon>
+</g>
+<!-- Core -->
+<g class="node" id="node3">
+<path d="M332,-264C332,-264 143,-264 143,-264 137,-264 131,-258 131,-252 131,-252 131,-240 131,-240 131,-234 137,-228 143,-228 143,-228 332,-228 332,-228 338,-228 344,-234 344,-240 344,-240 344,-252 344,-252 344,-258 338,-264 332,-264" fill="#f7e9dc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="237.5" y="-243.2">Application use cases · skwad-app-core</text>
+</g>
+<!-- HTTP&#45;&gt;Core -->
+<g class="edge" id="edge2">
+<path d="M237.5,-300.81C237.5,-291.74 237.5,-280.48 237.5,-270.6" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="239.78,-270.53 237.5,-264.03 235.23,-270.53 239.78,-270.53" stroke="#716c63"></polygon>
+</g>
+<!-- Media -->
+<g class="node" id="node4">
+<path d="M113,-191C113,-191 12,-191 12,-191 6,-191 0,-185 0,-179 0,-179 0,-167 0,-167 0,-161 6,-155 12,-155 12,-155 113,-155 113,-155 119,-155 125,-161 125,-167 125,-167 125,-179 125,-179 125,-185 119,-191 113,-191" fill="#fffefc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="62.5" y="-170.2">Media / video / export</text>
+</g>
+<!-- Core&#45;&gt;Media -->
+<g class="edge" id="edge3">
+<path d="M195.58,-227.99C170.12,-217.66 137.51,-204.43 110.95,-193.66" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="111.56,-191.45 104.68,-191.11 109.85,-195.67 111.56,-191.45" stroke="#716c63"></polygon>
+</g>
+<!-- AI -->
+<g class="node" id="node5">
+<path d="M318,-191C318,-191 157,-191 157,-191 151,-191 145,-185 145,-179 145,-179 145,-167 145,-167 145,-161 151,-155 157,-155 157,-155 318,-155 318,-155 324,-155 330,-161 330,-167 330,-167 330,-179 330,-179 330,-185 324,-191 318,-191" fill="#fffefc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="237.5" y="-170.2">Detection / recognition / clustering</text>
+</g>
+<!-- Core&#45;&gt;AI -->
+<g class="edge" id="edge4">
+<path d="M237.5,-227.81C237.5,-218.74 237.5,-207.48 237.5,-197.6" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="239.78,-197.53 237.5,-191.03 235.23,-197.53 239.78,-197.53" stroke="#716c63"></polygon>
+</g>
+<!-- Cat -->
+<g class="node" id="node6">
+<path d="M480.5,-191C480.5,-191 362.5,-191 362.5,-191 356.5,-191 350.5,-185 350.5,-179 350.5,-179 350.5,-167 350.5,-167 350.5,-161 356.5,-155 362.5,-155 362.5,-155 480.5,-155 480.5,-155 486.5,-155 492.5,-161 492.5,-167 492.5,-167 492.5,-179 492.5,-179 492.5,-185 486.5,-191 480.5,-191" fill="#fffefc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="421.5" y="-170.2">Catalogue / collaboration</text>
+</g>
+<!-- Core&#45;&gt;Cat -->
+<g class="edge" id="edge5">
+<path d="M281.57,-227.99C308.46,-217.62 342.92,-204.32 370.91,-193.52" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="371.9,-195.58 377.15,-191.11 370.27,-191.33 371.9,-195.58" stroke="#716c63"></polygon>
+</g>
+<!-- Traits -->
+<g class="node" id="node7">
+<path d="M414,-118C414,-118 61,-118 61,-118 55,-118 49,-112 49,-106 49,-106 49,-94 49,-94 49,-88 55,-82 61,-82 61,-82 414,-82 414,-82 420,-82 426,-88 426,-94 426,-94 426,-106 426,-106 426,-112 420,-118 414,-118" fill="#f7e9dc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="237.5" y="-97.2">Ports: Repository · SourceReader · BlobStore · Authorizer · ProgressSink</text>
+</g>
+<!-- Media&#45;&gt;Traits -->
+<g class="edge" id="edge6">
+<path d="M104.42,-154.99C129.88,-144.66 162.49,-131.43 189.05,-120.66" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="190.15,-122.67 195.32,-118.11 188.44,-118.45 190.15,-122.67" stroke="#716c63"></polygon>
+</g>
+<!-- AI&#45;&gt;Traits -->
+<g class="edge" id="edge7">
+<path d="M237.5,-154.81C237.5,-145.74 237.5,-134.48 237.5,-124.6" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="239.78,-124.53 237.5,-118.03 235.23,-124.53 239.78,-124.53" stroke="#716c63"></polygon>
+</g>
+<!-- Cat&#45;&gt;Traits -->
+<g class="edge" id="edge8">
+<path d="M377.43,-154.99C350.54,-144.62 316.08,-131.32 288.09,-120.52" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="288.73,-118.33 281.85,-118.11 287.1,-122.58 288.73,-118.33" stroke="#716c63"></polygon>
+</g>
+<!-- Db -->
+<g class="node" id="node8">
+<path d="M125,-36C125,-36 54,-36 54,-36 48,-36 42,-30 42,-24 42,-24 42,-12 42,-12 42,-6 48,0 54,0 54,0 125,0 125,0 131,0 137,-6 137,-12 137,-12 137,-24 137,-24 137,-30 131,-36 125,-36" fill="#fffefc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="89.5" y="-15.2">PG adapter</text>
+</g>
+<!-- Traits&#45;&gt;Db -->
+<g class="edge" id="edge9">
+<path d="M201.49,-81.86C190.2,-76.33 177.76,-70.05 166.5,-64 152.31,-56.37 136.93,-47.51 123.68,-39.67" fill="none" stroke="#716c63" stroke-dasharray="5,2"></path>
+<polygon fill="#716c63" points="124.5,-37.52 117.75,-36.16 122.18,-41.43 124.5,-37.52" stroke="#716c63"></polygon>
+<text font-family="Arial" font-size="9.00" text-anchor="middle" x="199.5" y="-56.8">implemented by</text>
+</g>
+<!-- S -->
+<g class="node" id="node9">
+<path d="M305.5,-36C305.5,-36 169.5,-36 169.5,-36 163.5,-36 157.5,-30 157.5,-24 157.5,-24 157.5,-12 157.5,-12 157.5,-6 163.5,0 169.5,0 169.5,0 305.5,0 305.5,0 311.5,0 317.5,-6 317.5,-12 317.5,-12 317.5,-24 317.5,-24 317.5,-30 311.5,-36 305.5,-36" fill="#fffefc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="237.5" y="-15.2">Local / NAS / Drive adapters</text>
+</g>
+<!-- Traits&#45;&gt;S -->
+<g class="edge" id="edge10">
+<path d="M237.5,-81.64C237.5,-70.24 237.5,-55.18 237.5,-42.69" fill="none" stroke="#716c63" stroke-dasharray="5,2"></path>
+<polygon fill="#716c63" points="239.78,-42.55 237.5,-36.05 235.23,-42.55 239.78,-42.55" stroke="#716c63"></polygon>
+</g>
+<!-- I -->
+<g class="node" id="node10">
+<path d="M437.5,-36C437.5,-36 349.5,-36 349.5,-36 343.5,-36 337.5,-30 337.5,-24 337.5,-24 337.5,-12 337.5,-12 337.5,-6 343.5,0 349.5,0 349.5,0 437.5,0 437.5,0 443.5,0 449.5,-6 449.5,-12 449.5,-12 449.5,-24 449.5,-24 449.5,-30 443.5,-36 437.5,-36" fill="#fffefc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="393.5" y="-15.2">IAM / trust adapter</text>
+</g>
+<!-- Traits&#45;&gt;I -->
+<g class="edge" id="edge11">
+<path d="M270.97,-81.84C295.33,-69.34 328.42,-52.37 354.07,-39.22" fill="none" stroke="#716c63" stroke-dasharray="5,2"></path>
+<polygon fill="#716c63" points="355.34,-41.12 360.09,-36.13 353.27,-37.08 355.34,-41.12" stroke="#716c63"></polygon>
+</g>
+</g>
+</svg>
+<figcaption><span class="fig">Fig 3 · Module boundaries</span><span class="scrollhint">Scroll sideways for the whole diagram</span><span class="note">Target design: nothing here is built as drawn. Section 02 lists what exists today. Dashed arrows: implemented by.</span></figcaption></figure>
+
+<p><strong>Flow:</strong> Clients → transport → use cases → domain modules → interfaces ← infrastructure adapters.</p>
+<div class="tablewrap" tabindex="0" role="group" aria-label="Table, scrolls sideways on narrow screens"><table>
+<thead>
+<tr>
+  <th>Component</th>
+  <th>Owns / responsibility</th>
+  <th>Contract</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>React / Tauri shell</td>
+  <td>UI, native lifecycle, keyring bridge</td>
+  <td>Transport adapter to same application commands</td>
+</tr>
+<tr>
+  <td>skwad-server</td>
+  <td>HTTP routing, SSE, range streaming, validation, auth middleware</td>
+  <td>OpenAPI REST v1; no domain logic in route handlers</td>
+</tr>
+<tr>
+  <td>skwad-app-core</td>
+  <td>Use cases, job orchestration, permissions, transactions</td>
+  <td>Command/query interfaces, ProgressSink, domain events</td>
+</tr>
+<tr>
+  <td>database</td>
+  <td>Repository and transaction implementation, migrations</td>
+  <td>Repository traits; no SQL from UI or consumers</td>
+</tr>
+<tr>
+  <td>media-core / video-analysis</td>
+  <td>Scan, hash, metadata, thumbnails, RAW, video frames, proxies</td>
+  <td>SourceReader and decoder/compute provider interfaces</td>
+</tr>
+<tr>
+  <td>face-detection / face-recognition / clustering</td>
+  <td>Local detection, embedding, matching and grouping</td>
+  <td>FaceDetector / FaceEmbedder; local-only results; manual overrides</td>
+</tr>
+<tr>
+  <td>export-engine</td>
+  <td>Export manifest, copy, verification, rollback</td>
+  <td>Approved destination and job contract</td>
+</tr>
+<tr>
+  <td>skwad-catalogue</td>
+  <td>Versioned encrypted package creation and import</td>
+  <td>Manifest, package codec, signature validation</td>
+</tr>
+<tr>
+  <td>skwad-iam (planned)</td>
+  <td>OIDC, policy checks, device/session context</td>
+  <td>IdentityProvider / Authorizer</td>
+</tr>
+<tr>
+  <td>skwad-backend</td>
+  <td>Trust anchor, signing/rewrap, optional login relay</td>
+  <td>HTTPS API; protected key store; never raw embeddings</td>
+</tr>
+<tr>
+  <td>storage adapters (proposed)</td>
+  <td>Local/NAS reads, derivative cache, Drive transport</td>
+  <td>SourceReader, CacheStore, BlobStore, ArchiveTransport</td>
+</tr>
+<tr>
+  <td>transfer module (proposed)</td>
+  <td>Durable archive/restore/copy queue and ledger</td>
+  <td>Job interface, resumable transfer state, verification</td>
+</tr>
+</tbody>
+</table></div>
+<p>Apply dependency inversion: domain and application code depend on Rust traits, not HTTP, PostgreSQL, S3 or UI. Infrastructure implements those traits. Build a modular monolith; split only where security (trust backend), process isolation (decoder/compute), or independently measured scaling merits a separate process. No direct cross-module writes; core coordinates transactions. Separate read and write use cases (lightweight CQRS, one database initially). Use a transactional outbox for reliable sync events, not a mandatory external broker.</p>
+<h2 id="s07">07 · API and communication contracts</h2>
+
+<p>All paths below are examples for a proposed versioned contract, not claims about the existing 59 routes. First map those routes and keep backwards compatibility where needed. JSON schemas and OpenAPI tracked in repo. Cursor pagination, bounded queries, ETag/If-Match on editable records, stable UUIDs, request IDs, structured errors and explicit capability discovery. No arbitrary absolute paths from external clients.</p>
+<div class="tablewrap" tabindex="0" role="group" aria-label="Table, scrolls sideways on narrow screens"><table>
+<thead>
+<tr>
+  <th>Method / route</th>
+  <th>Purpose</th>
+  <th>Behaviour</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>GET /api/v1/libraries</td>
+  <td>List accessible libraries</td>
+  <td>Scoped results</td>
+</tr>
+<tr>
+  <td>GET /api/v1/assets?cursor=…</td>
+  <td>Search assets by shoot, person, team, tags</td>
+  <td>Filter and pagination; no embeddings</td>
+</tr>
+<tr>
+  <td>GET /api/v1/assets/{id}</td>
+  <td>Metadata</td>
+  <td>Authorised projection; omit absolute paths</td>
+</tr>
+<tr>
+  <td>GET /api/v1/assets/{id}/preview</td>
+  <td>Thumbnail or proxy</td>
+  <td>ETag, cache policy, range support for video</td>
+</tr>
+<tr>
+  <td>GET /api/v1/assets/{id}/content</td>
+  <td>Authorised original download</td>
+  <td>HTTP Range 206/416; stream, never buffer entire file</td>
+</tr>
+<tr>
+  <td>POST /api/v1/jobs</td>
+  <td>Start ingest/reprocess/export</td>
+  <td>202 + job ID; idempotency key; validated source ID</td>
+</tr>
+<tr>
+  <td>GET /api/v1/jobs/{id}</td>
+  <td>Retrieve canonical status</td>
+  <td>Poll fallback</td>
+</tr>
+<tr>
+  <td>PATCH /api/v1/assets/{id}</td>
+  <td>Update editorial metadata</td>
+  <td>If-Match; conflict 412</td>
+</tr>
+<tr>
+  <td>GET /api/v1/events</td>
+  <td>Progress and change feed</td>
+  <td>SSE, heartbeat, Last-Event-ID/replay or resync</td>
+</tr>
+<tr>
+  <td>POST /api/v1/catalogues/publish</td>
+  <td>Begin signed catalogue workflow</td>
+  <td>IAM, async job, expected revision</td>
+</tr>
+<tr>
+  <td>POST /api/v1/transfers</td>
+  <td>Request archive/restore/export</td>
+  <td>Approved storage policy, checksum and resumability</td>
+</tr>
+<tr>
+  <td>GET /health/live; /health/ready</td>
+  <td>Process and readiness</td>
+  <td>Restricted health detail, no secrets</td>
+</tr>
+</tbody>
+</table></div>
+<p>Select REST for commands/queries, SSE for one-way notifications (existing seam). Browser uses same-origin secure HttpOnly session cookies and CSRF protection on mutations; SSE inherits session, not URL tokens. Native clients may use scoped bearer access tokens. Provide SSE reconnect with persisted sequence/cursor; if retention expired, fetch fresh job/asset snapshots. WebSocket only if true bidirectional low-latency editing is needed; gRPC only if a measured service boundary benefits from typed binary RPC. Do not transmit video bytes as base64 JSON or SSE messages.</p>
+<p>GrapiX receives stable asset IDs, metadata and HTTPS preview/content handles. It may cache authorised assets locally and use standard image/video formats. Rendering/playout must not depend on synchronous remote fetches: prefetch, checksum and pin a local copy before an event. Include integration contract tests and offline fallback. No direct PostgreSQL or embedding access.</p>
+<h2 id="s08">08 · Storage, local media and cloud archive</h2>
+
+<div class="tablewrap" tabindex="0" role="group" aria-label="Table, scrolls sideways on narrow screens"><table>
+<thead>
+<tr>
+  <th>Store</th>
+  <th>Contents</th>
+  <th>Access / ownership</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Local filesystem / NAS originals</td>
+  <td>RAW, JPEG, PNG, MOV and video</td>
+  <td>Read-only source mounts; SMB 3.x for mixed Win/macOS, NFSv4.1+ for trusted Linux hosts; choose per NAS compatibility</td>
+</tr>
+<tr>
+  <td>Local SSD</td>
+  <td>PostgreSQL data directory, WAL, models, working files, thumbs, proxies</td>
+  <td>DB service owns data directory; OS ACL and disk encryption; separate bounded cache; dedicated DB volume where feasible</td>
+</tr>
+<tr>
+  <td>Export share</td>
+  <td>Player/album folders</td>
+  <td>Separate writable credentials and destination allowlist; never source folder</td>
+</tr>
+<tr>
+  <td>SKWAD Drive</td>
+  <td>Encrypted catalogue revisions and authorised archive copies</td>
+  <td>BlobStore/ArchiveTransport adapter; cloud capability pending</td>
+</tr>
+<tr>
+  <td>PostgreSQL (now); pgvector only when benchmarked</td>
+  <td>Shared metadata, durable job/outbox state and local biometric vectors</td>
+  <td>Required in current release; the biometric schema stays with inference on the approved host; private service access only</td>
+</tr>
+</tbody>
+</table></div>
+<p>Use <code>library_id + source_id + normalised relative path</code> plus content hash; stable media ID independent of mount path. Canonicalise and reject traversal, symlinks escaping root, unsafe archive entries and source/destination aliases. Revalidate file identity before copy to detect changes. Keep media bytes out of SQL. Reserve adequate free space before jobs; maintain derivative cache quota/LRU; do not evict pinned playout assets. On disconnect mark source unavailable rather than deleting index records. Use file watchers only as hints and periodic reconciliation scans as authority; SMB/NFS watcher behavior differs.</p>
+<p>Archive/restore flow: request policy-authorised transfer → persist manifest and job → stream into temporary destination or multipart upload → resume from durable part ledger → verify full content checksum and size → atomic promote (where supported) / commit remote manifest → mark success → audit. Use separate transfer queue, configurable concurrency and bandwidth limits; no destructive source cleanup. Propose 3 concurrent copies and 10 GB free-space reserve as initial configurable settings to validate, not measured capacity. Fail safely on disk full, expired URLs, network loss and conflicting destination. For cloud originals, explicitly approve export of identifiable media; keep catalogue-only sharing default. Encrypt approved archive objects according to policy; no embeddings, model caches or raw face crops in cloud transfer jobs. Drive may be backed by AWS S3, but the supplied architecture does not verify that. Prefer Drive-mediated multipart/resumable HTTPS with scoped upload/download URLs and checksum verification if the API supports it. Do not embed AWS keys or assume Drive accepts IAM tokens; validate audience and contract. Do not implement a bypass around Drive without approval.</p>
+<h2 id="s09">09 · Processing pipeline and reliability</h2>
+<figure class="diagram" tabindex="0" role="group" aria-label="Figure 4: Processing pipeline"><svg viewBox="0.00 0.00 463.04 506.04" role="img" aria-labelledby="fig4-t fig4-d" style="min-width:470px" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g class="graph" id="graph-PIPELINE" transform="scale(1 1) rotate(0) translate(11.52 494.52)">
+<title id="fig4-t">Processing pipeline</title>
+<desc id="fig4-d">A durable PostgreSQL job queue with leases and retries schedules the work. Jobs run in order: scan (priority 10) then index (50), analyse (100 for photos, 120 for video) on the local GPU or CPU, recognise (300) then cluster (400), human review with confirmed labels, then albums (500) and proxies (600). Three outputs follow: a verified export, a separate archive and restore queue, and outbox events to SSE and sync.</desc>
+<!-- Scan -->
+<g class="node" id="node1">
+<path d="M250.5,-401C250.5,-401 153.5,-401 153.5,-401 147.5,-401 141.5,-395 141.5,-389 141.5,-389 141.5,-377 141.5,-377 141.5,-371 147.5,-365 153.5,-365 153.5,-365 250.5,-365 250.5,-365 256.5,-365 262.5,-371 262.5,-377 262.5,-377 262.5,-389 262.5,-389 262.5,-395 256.5,-401 250.5,-401" fill="#fffefc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="202" y="-380.2">Scan 10 → Index 50</text>
+</g>
+<!-- Analyse -->
+<g class="node" id="node2">
+<path d="M284,-328C284,-328 120,-328 120,-328 114,-328 108,-322 108,-316 108,-316 108,-304 108,-304 108,-298 114,-292 120,-292 120,-292 284,-292 284,-292 290,-292 296,-298 296,-304 296,-304 296,-316 296,-316 296,-322 290,-328 284,-328" fill="#fffefc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="202" y="-307.2">Analyse 100/120 · local GPU/CPU</text>
+</g>
+<!-- Scan&#45;&gt;Analyse -->
+<g class="edge" id="edge1">
+<path d="M202,-364.81C202,-355.74 202,-344.48 202,-334.6" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="204.28,-334.53 202,-328.03 199.73,-334.53 204.28,-334.53" stroke="#716c63"></polygon>
+</g>
+<!-- Match -->
+<g class="node" id="node3">
+<path d="M273.5,-255C273.5,-255 130.5,-255 130.5,-255 124.5,-255 118.5,-249 118.5,-243 118.5,-243 118.5,-231 118.5,-231 118.5,-225 124.5,-219 130.5,-219 130.5,-219 273.5,-219 273.5,-219 279.5,-219 285.5,-225 285.5,-231 285.5,-231 285.5,-243 285.5,-243 285.5,-249 279.5,-255 273.5,-255" fill="#fffefc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="202" y="-234.2">Recognise 300 → Cluster 400</text>
+</g>
+<!-- Analyse&#45;&gt;Match -->
+<g class="edge" id="edge2">
+<path d="M202,-291.81C202,-282.74 202,-271.48 202,-261.6" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="204.28,-261.53 202,-255.03 199.73,-261.53 204.28,-261.53" stroke="#716c63"></polygon>
+</g>
+<!-- Review -->
+<g class="node" id="node4">
+<path d="M280,-182C280,-182 124,-182 124,-182 118,-182 112,-176 112,-170 112,-170 112,-158 112,-158 112,-152 118,-146 124,-146 124,-146 280,-146 280,-146 286,-146 292,-152 292,-158 292,-158 292,-170 292,-170 292,-176 286,-182 280,-182" fill="#f7e9dc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="202" y="-161.2">Human review · confirmed labels</text>
+</g>
+<!-- Match&#45;&gt;Review -->
+<g class="edge" id="edge3">
+<path d="M202,-218.81C202,-209.74 202,-198.48 202,-188.6" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="204.28,-188.53 202,-182.03 199.73,-188.53 204.28,-188.53" stroke="#716c63"></polygon>
+</g>
+<!-- Album -->
+<g class="node" id="node5">
+<path d="M263,-109C263,-109 141,-109 141,-109 135,-109 129,-103 129,-97 129,-97 129,-85 129,-85 129,-79 135,-73 141,-73 141,-73 263,-73 263,-73 269,-73 275,-79 275,-85 275,-85 275,-97 275,-97 275,-103 269,-109 263,-109" fill="#fffefc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="202" y="-88.2">Albums 500 → Proxy 600</text>
+</g>
+<!-- Review&#45;&gt;Album -->
+<g class="edge" id="edge4">
+<path d="M202,-145.81C202,-136.74 202,-125.48 202,-115.6" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="204.28,-115.53 202,-109.03 199.73,-115.53 204.28,-115.53" stroke="#716c63"></polygon>
+</g>
+<!-- Export -->
+<g class="node" id="node7">
+<path d="M80,-36C80,-36 12,-36 12,-36 6,-36 0,-30 0,-24 0,-24 0,-12 0,-12 0,-6 6,0 12,0 12,0 80,0 80,0 86,0 92,-6 92,-12 92,-12 92,-24 92,-24 92,-30 86,-36 80,-36" fill="#fffefc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="46" y="-15.2">Verified export</text>
+</g>
+<!-- Album&#45;&gt;Export -->
+<g class="edge" id="edge6">
+<path d="M164.63,-72.99C142.13,-62.75 113.36,-49.66 89.79,-38.93" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="90.46,-36.74 83.6,-36.11 88.58,-40.88 90.46,-36.74" stroke="#716c63"></polygon>
+</g>
+<!-- Transfer -->
+<g class="node" id="node8">
+<path d="M280,-36C280,-36 124,-36 124,-36 118,-36 112,-30 112,-24 112,-24 112,-12 112,-12 112,-6 118,0 124,0 124,0 280,0 280,0 286,0 292,-6 292,-12 292,-12 292,-24 292,-24 292,-30 286,-36 280,-36" fill="#fffefc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="202" y="-15.2">Separate archive / restore queue</text>
+</g>
+<!-- Album&#45;&gt;Transfer -->
+<g class="edge" id="edge7">
+<path d="M202,-72.81C202,-63.74 202,-52.48 202,-42.6" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="204.28,-42.53 202,-36.03 199.73,-42.53 204.28,-42.53" stroke="#716c63"></polygon>
+</g>
+<!-- Events -->
+<g class="node" id="node9">
+<path d="M428,-36C428,-36 324,-36 324,-36 318,-36 312,-30 312,-24 312,-24 312,-12 312,-12 312,-6 318,0 324,0 324,0 428,0 428,0 434,0 440,-6 440,-12 440,-12 440,-24 440,-24 440,-30 434,-36 428,-36" fill="#fffefc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="376" y="-15.2">Outbox → SSE / sync</text>
+</g>
+<!-- Album&#45;&gt;Events -->
+<g class="edge" id="edge8">
+<path d="M243.68,-72.99C268.99,-62.66 301.42,-49.43 327.83,-38.66" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="328.9,-40.68 334.06,-36.11 327.18,-36.46 328.9,-40.68" stroke="#716c63"></polygon>
+</g>
+<!-- Queue -->
+<g class="node" id="node6">
+<path d="M321.5,-483C321.5,-483 82.5,-483 82.5,-483 76.5,-483 70.5,-477 70.5,-471 70.5,-471 70.5,-459 70.5,-459 70.5,-453 76.5,-447 82.5,-447 82.5,-447 321.5,-447 321.5,-447 327.5,-447 333.5,-453 333.5,-459 333.5,-459 333.5,-471 333.5,-471 333.5,-477 327.5,-483 321.5,-483" fill="#fffefc" stroke="#a39b8f"></path>
+<text font-family="Arial" font-size="10.00" text-anchor="middle" x="202" y="-462.2">PostgreSQL job queue · lease · retry · order</text>
+</g>
+<!-- Queue&#45;&gt;Scan -->
+<g class="edge" id="edge5">
+<path d="M202,-446.64C202,-435.24 202,-420.18 202,-407.69" fill="none" stroke="#716c63"></path>
+<polygon fill="#716c63" points="204.28,-407.55 202,-401.05 199.73,-407.55 204.28,-407.55" stroke="#716c63"></polygon>
+<text font-family="Arial" font-size="9.00" text-anchor="middle" x="221" y="-421.8">schedule</text>
+</g>
+</g>
+</svg>
+<figcaption><span class="fig">Fig 4 · Processing pipeline</span><span class="scrollhint">Scroll sideways for the whole diagram</span><span class="note">Target design: nothing here is built as drawn. Section 02 lists what exists today. Numbers are job priorities read from the code; a lower number runs first.</span></figcaption></figure>
+
+<p><strong>Flow:</strong> Durable job queue → scan → index → analyse → recognise → cluster → review → albums → proxies; export / transfer / events are separate outputs.</p>
+<p>Retain source job order: scan 10, index 50, photo analyse 100 / video 120, recognise 300, cluster 400, albums 500, proxy 600. Legacy SQLite queue atomically claims a job; migrate its behavior to PostgreSQL using short transactions and <code>FOR UPDATE SKIP LOCKED</code> plus <code>UPDATE ... RETURNING</code>; 3 attempts, a worker-level Blocked outcome when models or FFmpeg are missing (the job returns to the queue without using an attempt; blocked is not a stored job state) and crash requeue; source caps 2 workers and 4 inference threads. Preserve these defaults until load testing. Add dependency checks so priority is not mistaken for ordering guarantee. Human confirmations/labels must never be overwritten; use revision checks and immutable review audit records.</p>
+<p>Proposed scheduler: separate resource budgets for NAS reads, CPU decode, GPU inference, export and WAN transfer. Bounded queues/backpressure; per-host concurrency and memory limits; leases/heartbeat, stale lease recovery; classify retryable vs permanent errors, exponential backoff with jitter; idempotent outputs keyed by asset ID + input fingerprint + pipeline/model version; temp output and atomic publish; cancellation safe between stages. Local workers use in-process calls or host IPC; a decoder process can be sandboxed with read-only inputs and no network. Do not send face embeddings to a remote worker. A future worker may handle non-biometric previews only after authenticated lease/worker protocol and trust review.</p>
+<p>Event envelope proposed: event_id, type, schema_version, library_id, entity_id, revision, occurred_at, correlation_id, minimal non-biometric payload. Examples: asset.indexed, review.updated, job.progress, job.completed, catalogue.published, transfer.completed. Store state and outbox in one transaction. Deliver at least once; consumers deduplicate event IDs; failed deliveries retain retry state. Progress can be coalesced and reconstructed from job state. Use PostgreSQL for all operational jobs; LISTEN/NOTIFY may wake workers or the SSE dispatcher after commit, but periodic polling of durable rows is authoritative. Add a broker only if measured throughput or independent consumer requirements warrant it.</p>
+<h2 id="s10">10 · Data, consistency and collaboration</h2>
+
+<p>Retain the five existing domains and their 20 tables (media, people, organisation, processing, collaboration). Extend via new migrations, never overwrite 004–008. Add or evolve resource registry, job leases, audit events, transfer/part ledger, outbox delivery state, schema version and optimistic revision fields after schema audit. <code>sync_outbox</code> and <code>sync_conflicts</code> are scaffolding in the baseline, not complete sync. Do not expose face vectors through generic repositories or serialisation.</p>
+<p><strong>PostgreSQL-first data architecture (mandatory now).</strong> Use a supported, pinned PostgreSQL major on all supported deployment platforms; where pgvector is enabled, pin a compatible build of it too. SQLx with a bounded connection pool is the proposed Rust adapter; use explicit transaction boundaries and parameterised queries. PostgreSQL owns metadata, permissions mappings, jobs, audit, sync state and revisions. Use native UUID, TIMESTAMPTZ, BYTEA, JSONB where appropriate, foreign keys, unique constraints and indexed tenant/library scopes. Use ACID, MVCC, short transactions, optimistic revision checks and appropriate row locks; default READ COMMITTED, stronger isolation only for invariants that require it. Keep media binaries on NAS/SSD; store IDs, checksums, paths and derivatives in the DB.</p>
+<p><strong>Biometric data and vector search.</strong> Use a restricted biometric schema on the approved compute host, with separate DB role and no API serialization of embeddings. Vector dimension, normalisation and metric must match the licensed model; store model ID/version; never mix incompatible vectors. Store each embedding as a BYTEA column (little-endian f32, as the code does now) and keep matching and clustering in Rust memory: that is today's behaviour, it is the reference for parity tests, and it needs no extension. The code itself calls a vector extension an optional upgrade for when the library outgrows a linear scan (<code>crates/database/src/vector.rs</code>), and no library size or matching latency has been measured yet. Enable pgvector per deployment only when a benchmark on real library sizes shows the in-memory scan is too slow; then add a vector column beside the BYTEA one, start with exact search and move to HNSW with the matching operator class (e.g. cosine) when latency and recall pass; test filtered search per tenant/library and preserve human-approved labels. Keep face vectors off cloud, remote workers, exported catalogues and telemetry. The default team deployment co-locates PostgreSQL and inference; if metadata DB moves to a different host, keep a separate local PostgreSQL instance for biometrics and coordinate via idempotent jobs, never pretend two DB commits are atomic. No off-host biometric replication or backups without explicit policy approval.</p>
+<p><strong>Dividing the faces table.</strong> Today one row of <code>faces</code> holds both kinds of data (read from <code>schema.sql</code> and migration 005): the embedding and landmark blobs, and the human decisions <code>person_id</code>, <code>assignment</code> (unassigned, suggested, confirmed, rejected, ignored) and <code>source</code> (detected or drawn by a reviewer), with the bounding box. Proposed division for PostgreSQL: <code>faces</code> stays in the ordinary schema with the box, the decisions, the confidences, quality, frame time and crop path; a new <code>biometric.face_vectors</code> table, keyed by face ID, takes the embedding, its dimension, the model ID and version, and the landmarks. The API role reads <code>faces</code> and has no grant on <code>biometric</code>; only the inference role does. Ratings and picks already live on the media row (migration 007) and names in <code>people</code>, so after this division every human decision sits outside the biometric schema. The importer writes each legacy row to both tables in one transaction.</p>
+<p><strong>Concurrent processing.</strong> Claim eligible jobs by priority and age inside a short transaction using SELECT FOR UPDATE SKIP LOCKED and UPDATE RETURNING; persist worker ID, lease deadline, attempt and fencing token. Commit before inference or file IO. Heartbeat renewals and completion require the active fencing token; requeue expired leases, block dependent jobs until prerequisites succeed and deduplicate outputs with unique idempotency keys. Retry deadlocks/serialization failures within bounded policy. Use separate pool budgets for APIs, jobs and transfers. Track pool wait, lock wait, slow queries, autovacuum and WAL growth. Use keyset pagination, B-tree indexes on library/status/revision, GIN for full-text search and EXPLAIN ANALYZE in staging. PgBouncer is optional when connection pressure warrants it; LISTEN/NOTIFY requires a dedicated session connection, not transaction pooling.</p>
+<p><strong>Migration from legacy SQLite.</strong> Preserve migration 004–008 history and portable catalogue compatibility; create separate PostgreSQL migrations and an importer covering all 20 existing tables after schema audit. Map SQLite affinities, booleans, timestamps, UUIDs, blobs and embedded vectors explicitly. Preserve IDs, review decisions, relationships, job states and catalogue revisions. Quiesce legacy writes; checkpoint and back up SQLite, stage PostgreSQL import in dependency order, reconcile row counts, FK integrity, checksums, vectors and representative recognition/search results. Requeue interrupted jobs safely. Validate multi-user review and rollback on a copied dataset, then cut over atomically to PostgreSQL-only writes. Keep protected read-only legacy backup until sign-off; do not dual-write. After new writes, rollback must restore/replay approved changes or use forward fix; never silently revert to stale SQLite.</p>
+<p>CAP is relevant to independent desktops syncing across unreliable WAN links, not a label for all modules. Local edits remain available while disconnected; global catalogue convergence is eventual. Central permission checks and publish/revision commits fail closed if required services are unavailable. Use expected parent revision, per-item version, idempotent import and explicit conflicts. Never silently last-write-wins a human-confirmed label or deletion. Tombstones and approved retention prevent deleted data reappearing on later import. Catalogue revisions are immutable; verify signature before unpacking and apply a transaction. Sync facts, not biometric vectors. Conflicting independent libraries require review; the team server is authoritative for its own library.</p>
+<h2 id="s11">11 · Identity, security and privacy</h2>
+
+<p>Use existing SKWAD OS IAM (source names <code>iam.tesseractesports.com</code>, OIDC and <code>iam_Authorize</code>). Keep working service prefix <code>organiser</code> until owner approves permanent registration. Planned actions, none of them registered in IAM or referenced in the code yet: ViewMedia, EditMedia, ExportMedia, ManageSettings, PublishCatalogue and LoadCatalogue (the approved sign-in plan also lists OpenApp and ManageAccess). Proposed additional scoped rules: library/tenant membership and distinct original-download/archive/delete/biometric-admin capabilities; confirm IAM resource support or enforce via local server ACL under IAM principal. Never trust client-supplied tenant/resource identity. Browser BFF session, CSRF checks, origin controls; validate issuer, audience, expiry, signature and permitted algorithm using JWKS with rotation; fail closed on expired/invalid tokens. Use TLS and signed device/session binding as appropriate; do not install blanket certificate bypasses.</p>
+<p>Desktop: test IAM support for OS-assigned loopback redirect per RFC 8252 first, external browser + PKCE S256/state/nonce. If unsupported, retain source's HTTPS relay proposal only after threat review (one-time state-bound relay handle, short TTL, verifier stays on device, no code logs). Server: registered HTTPS callback and secure BFF session. Source reports no refresh tokens; reauthenticate according to actual IAM behavior. Seven-day offline authorisation is an unapproved baseline assumption; use owner-approved bounded offline grant for local advisory access only, deny cloud/signing/rewrap while offline. Local user can bypass app permissions by accessing their own files; communicate limitation. Agent keys are backend-only; use OS keyring for device private keys, protected server secret store, rotation and audit. No raw secrets in config/logs.</p>
+<p>Preserve XChaCha20-Poly1305, HPKE recipient wrap, Ed25519 backend signature, Argon2id offline passphrase design as recorded. The backend can decrypt catalogues it signs by design (key escrow), so this is not publisher-to-recipient E2E confidentiality against the backend; explicitly approve escrow, isolate keys, record rewrap access, and plan revocation for future access (already downloaded material cannot be remotely erased). TLS is separate from package encryption. Biometric embeddings stay on the processing host; no logs, analytics, sync, cloud or integration export of vectors. Define consent/lawful basis, retention, deletion incl. caches/backups, corrections and access reviews before production. Source notes InsightFace buffalo_l commercial-use licensing issue: obtain verified rights or replace models and benchmark before commercial deployment. This proposal does not verify legal compliance.</p>
+<h2 id="s12">12 · Deployment modes</h2>
+
+<div class="tablewrap" tabindex="0" role="group" aria-label="Table, scrolls sideways on narrow screens"><table>
+<thead>
+<tr>
+  <th>Mode</th>
+  <th>Processes / network</th>
+  <th>Ownership and availability</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>A Standalone</td>
+  <td>React/Tauri supervises the Rust server and a local PostgreSQL service; both listen on OS-assigned loopback ports recorded in the app state file; local CPU/GPU</td>
+  <td>Local PostgreSQL on device, offline work supported, advisory permissions; installer manages service lifecycle</td>
+</tr>
+<tr>
+  <td>B NAS team server</td>
+  <td>Reverse proxy (e.g. Nginx) :443 → private skwad-server; local worker; NAS on storage VLAN</td>
+  <td>PostgreSQL on trusted compute server SSD; concurrent users and workers; RBAC enforced; clients need LAN/VPN; Linux GPU/runtime viability must be tested</td>
+</tr>
+<tr>
+  <td>C Shared catalogues</td>
+  <td>Independent A/B instances → trust backend and Drive HTTPS</td>
+  <td>Independent PostgreSQL instances; encrypted revision exchange; eventual sync; offline transfer queue</td>
+</tr>
+</tbody>
+</table></div>
+<p>NAS appliances may not support GPU or the existing runtime. Prefer a dedicated compute workstation/server beside NAS; verify Linux CPU/GPU provider support before container deployment. Docker Compose optional for team mode, native service/supervisor for desktop. One authoritative PostgreSQL primary per library deployment, multiple API/worker processes allowed; no unmanaged active-active writes. Use a pinned PostgreSQL package (with pgvector only where it has been enabled) or private Compose service with persistent local volume, health checks, least-privilege runtime roles, separate migration role and secrets in OS keyring/secret store. Putting a database server on every user's computer is the main new risk of this design. Before Phase 1A is committed, a packaging spike must prove on Windows and macOS that the installer can ship, initialise, start, upgrade and stop PostgreSQL without administrator rights, without a fixed port and without an internet connection, and that the app recovers when the service fails to start. If pgvector is enabled later, its packaging is validated the same way. Central trust backend deploy independently with approved TLS ingress, secret storage, backups. Do not introduce Kubernetes at this stage. Support signed installers, version health, graceful shutdown and rollback. Use PostgreSQL physical base backups + continuous WAL archiving for PITR in team mode, and scheduled encrypted logical backups using pg_dump/pg_restore for portable recovery; test restoration with matching roles, configuration and, where enabled, pgvector build. Never copy an active data directory as a backup. Back up the two kinds of data separately. The biometric schema (embeddings and landmarks) stays on approved compute-host storage, is never copied off the host, and is regenerated from the originals after a host loss. Everything else is not biometric, and that includes every human decision: confirmed and rejected labels, reviewer-drawn boxes, names, groups, ratings and picks. Take a scheduled, encrypted logical backup of the non-biometric schemas to a second location off the host (a NAS share, or SKWAD Drive once its contract is known; the owner approves the destination). After regeneration, re-attach decisions to the new detections by media content hash and box overlap, restore reviewer-drawn boxes as they were, and send anything that does not match back to review instead of guessing. The re-attach step is a proposal and must pass a host-loss drill on a copied library.</p>
+<h2 id="s13">13 · Non-functional requirements and operations</h2>
+
+<p>Initial smoke targets for 5,000 assets and 5 concurrent reviewers; additionally run scaling scenarios at 10/25/50 concurrent reviewers and increasing job concurrency, with actual production volume and peak requirements to be confirmed; hardware, asset sizes and throughput must be measured. Not guarantees or current benchmark results.</p>
+<div class="tablewrap" tabindex="0" role="group" aria-label="Table, scrolls sideways on narrow screens"><table>
+<thead>
+<tr>
+  <th>Metric</th>
+  <th>Proposed acceptance target</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Metadata API</td>
+  <td>p95 ≤ 300 ms for indexed paginated queries under test load</td>
+</tr>
+<tr>
+  <td>Progress delivery</td>
+  <td>p95 ≤ 2 s from persisted state to connected client</td>
+</tr>
+<tr>
+  <td>UI / transfer isolation</td>
+  <td>Metadata and review remain usable during ingest/export/upload; compare latency with idle baseline</td>
+</tr>
+<tr>
+  <td>NAS media</td>
+  <td>Measure sustained MB/s per host and aggregate; choose NIC/switch capacity from simultaneous ingest, preview and transfer demands</td>
+</tr>
+<tr>
+  <td>Integrity</td>
+  <td>All completed copies match expected checksum and size; interrupted job never reported successful</td>
+</tr>
+<tr>
+  <td>Recovery</td>
+  <td>No loss of committed reviews on process crash; expired leases recover; test DB restart, pool exhaustion, concurrent edits and PITR; proposed: a process or database crash loses no committed work; a host loss recovers human decisions from the off-host logical backup with RPO 24 h and RTO 4 h, plus the time to regenerate embeddings, which must be measured</td>
+</tr>
+<tr>
+  <td>Access control</td>
+  <td>Negative tests for cross-tenant/library/object reads, path traversal, revoked/expired grants and forbidden direct ports</td>
+</tr>
+<tr>
+  <td>Privacy</td>
+  <td>Zero embeddings in API payloads, exported catalogues, transfer manifest, logs or telemetry</td>
+</tr>
+</tbody>
+</table></div>
+<p>Structured logs with correlation IDs, metrics (API latency/errors, queue depth/age, stale leases, GPU/CPU, free space, NAS latency, transfer throughput, SSE disconnects, IAM failures), optional local OpenTelemetry traces. Alert on backlog, disk reserve breach, mount loss and failed backups. <code>/health/live</code> does not fail due to upstream cloud outage; readiness reports capability-specific degradation. Maintain per-layer runbooks: link → VLAN → IP route/DNS → TCP/firewall → session/token → TLS/codec → API/permissions; use tcp connectivity tests and safe packet captures without credentials. Rate-limit clients and bulk exports; bandwidth-limit background transfers to protect interactive users.</p>
+<h2 id="s14">14 · SDLC migration and acceptance gates</h2>
+
+<div class="tablewrap" tabindex="0" role="group" aria-label="Table, scrolls sideways on narrow screens"><table>
+<thead>
+<tr>
+  <th>Phase</th>
+  <th>Work and dependency</th>
+  <th>Exit gate</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>0 Reconcile</td>
+  <td>Throwaway merge into V2.0, resolve core and frontend conflicts; if not viable, port server split manually</td>
+  <td>cargo build/test --workspace, clippy, frontend checks; preserve baseline features and tests; migration against copied DB; desktop smoke</td>
+</tr>
+<tr>
+  <td>1 Architecture baseline</td>
+  <td>Approve HLD/LLD, OSI matrix, threat model, module interfaces, API contracts, network topology</td>
+  <td>ADR sign-off; network flow register reviewed; mocked storage/IAM tests</td>
+</tr>
+<tr>
+  <td>1A Mandatory PostgreSQL migration</td>
+  <td>Desktop packaging spike first (Windows and macOS). Then build the SQLx adapter, the PostgreSQL schema with the biometric division, the importer, job leases and outbox; package the local DB; preserve legacy data</td>
+  <td>All 20 baseline tables reconciled; concurrent jobs/reviews, recognition parity, offline startup, DB outage and backup/restore tests; host-loss drill restores human decisions from the off-host backup; PostgreSQL-only cutover before NAS pilot</td>
+</tr>
+<tr>
+  <td>2 Transport + identity</td>
+  <td>Loopback, API/SSE, ingress, scoped IAM, sign-in modes</td>
+  <td>OSI fault tests, auth denial, reconnect, no fixed desktop port; actual IAM capability confirmed</td>
+</tr>
+<tr>
+  <td>3 NAS pilot</td>
+  <td>Read-only source adapter, media/proxy streaming, job resilience</td>
+  <td>Real NAS on supported OS, SMB/NFS ACLs, unplug/reconnect, disk full, checksum and concurrent review tests</td>
+</tr>
+<tr>
+  <td>4 Drive + catalogue</td>
+  <td>Confirm Drive contract, implement resumable transfers and revision sync</td>
+  <td>Two-device signed catalogue exchange, replay/conflict/deletion, interrupted upload integrity, no vectors outside host</td>
+</tr>
+<tr>
+  <td>5 Integrations</td>
+  <td>Versioned GrapiX/thumbnail API with local prefetch</td>
+  <td>Contract tests, permission tests, offline playout smoke</td>
+</tr>
+<tr>
+  <td>6 Scale and release</td>
+  <td>Load-test PostgreSQL pooling, query/index plans, worker concurrency, GPU and NAS; tune limits and recovery</td>
+  <td>Concurrent writes, no lost reviews or duplicate committed jobs; backup/restore and fault tests pass</td>
+</tr>
+<tr><td>7 Operate at scale</td><td>Event layer, fair scheduling, review throughput work, verified export, roles on destructive actions, release pipeline, update channel, central settings, secret store (section 16)</td><td>Ten operators on several events at once without lost decisions; every decision has an actor; signed upgrade of a pilot fleet with rollback; targets from section 13 measured</td></tr>
+</tbody>
+</table></div>
+<p>CI/CD: PR review and rustfmt/clippy, Rust/frontend unit tests, API contract tests, dependency/secret scan and SBOM, integration test fixtures for NAS/IAM/Drive, signed OS builds, staging/canary and rollback. Independent security/privacy/licensing gates before production. Track requirements-to-tests; each network flow F01–F15 has a positive and negative test or is marked N/A by deployment. Keep architectural records under version control with owners and changes reviewed.</p>
+<h2 id="s15">15 · Architecture decisions and blockers</h2>
+
+<div class="tablewrap" tabindex="0" role="group" aria-label="Table, scrolls sideways on narrow screens"><table>
+<thead>
+<tr>
+  <th>ADR</th>
+  <th>Proposed decision</th>
+  <th>Approval / validation needed</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>A01</td>
+  <td>Modular monolith + independent trust service</td>
+  <td>Preserve existing crate boundaries; owner approval</td>
+</tr>
+<tr>
+  <td>A02</td>
+  <td>OSI mapping required for every network path</td>
+  <td>Network owner reviews ACLs and tests</td>
+</tr>
+<tr>
+  <td>A03</td>
+  <td>REST + SSE default; SMB/NFS behind authorised source adapter</td>
+  <td>NAS compatibility and real benchmarks</td>
+</tr>
+<tr>
+  <td>A04</td>
+  <td>PostgreSQL required this release; SQLite legacy import only. pgvector is benchmark-gated, not mandatory <span class="chip">changed in R2.1</span></td>
+  <td>R2 records PostgreSQL as a user-directed decision; that stands. Narrowing pgvector is a correction proposed in this copy: say so if it should stay mandatory. A desktop packaging spike, then migration, concurrency, privacy and recovery tests are required</td>
+</tr>
+<tr>
+  <td>A05</td>
+  <td>Segregated control/media/transfer planes</td>
+  <td>Pilot under concurrent load</td>
+</tr>
+<tr>
+  <td>A06</td>
+  <td>IAM authority, browser BFF, desktop PKCE</td>
+  <td>IAM registration, resource model, redirects, expiry and offline policy not verified</td>
+</tr>
+<tr>
+  <td>A07</td>
+  <td>Drive adapter with resumability and approved object endpoints</td>
+  <td>Drive API, authentication, upload limits, versioning, archive policy unknown</td>
+</tr>
+<tr>
+  <td>A08</td>
+  <td>Keep biometric computation at trusted host</td>
+  <td>Confirm NAS server trust boundary, consent/deletion and backup policy; approve the off-host destination for the non-biometric backup</td>
+</tr>
+<tr>
+  <td>A09</td>
+  <td>No production use of unlicensed face models</td>
+  <td>Commercial license or approved replacement and re-benchmark</td>
+</tr>
+<tr>
+  <td>A10</td>
+  <td>Reconcile branches before new application work</td>
+  <td>34-file merge conflict compile spike. R2 did not inspect the repository; this copy re-checked six baseline numbers against the code (section 02)</td>
+</tr>
+<tr>
+  <td>A11</td>
+  <td>No listener on a fixed port <span class="chip">added in R2.1</span></td>
+  <td>State-file discovery for the local server and local PostgreSQL; the three recorded exceptions are reviewed when a deployment is planned</td>
+</tr>
+<tr><td>A12</td><td>Event layer above shoot; one player library per organisation <span class="chip">added in R2.1</span></td><td>Product owner confirms event scope, roster ownership and merge rules</td></tr>
+<tr><td>A13</td><td>Fair scheduling across libraries and events; failed-jobs screen <span class="chip">added in R2.1</span></td><td>Measured throughput per GPU; deadline weighting rules</td></tr>
+<tr><td>A14</td><td>Export has two modes: local shortcuts and verified copy <span class="chip">added in R2.1</span></td><td>Owner decides what the product promises to clients and other sites</td></tr>
+<tr><td>A15</td><td>Signed releases, update channel, central settings and model manifest <span class="chip">added in R2.1</span></td><td>Signing certificates, update hosting, policy format, privacy review of health reporting</td></tr>
+</tbody>
+</table></div>
+<p>The original decisions about permanent IAM service name, Drive interface, merge strategy, sign-in details, model rights and later shared AI service remain unresolved or deferred. Do not treat this target as a deployed implementation. IP ranges, ports beyond standard protocols, queue limits, service topology, API routes, policies and SLOs are proposed design choices requiring review. No source code changes, live network tests or build validation were performed for this redesign. R2 supersedes the earlier deferred PostgreSQL decision; the exact PostgreSQL major, its desktop packaging, DB hardware, workload targets, the benchmark that would switch pgvector on, and the off-host destination for the non-biometric backup remain to be validated.</p>
+<h2 id="s16">16 · Scaling the business and operations</h2>
+<p>This section reviews the application as built on V2.0 (not the target above) against a business with many operators, several events at once and many installed computers, and adds what sections 01–15 did not cover. The built facts were read from the code on 17 Nov 2026 by two read-only passes and spot-checked; Jev scored the result with every known-answer control passing (Laya missed most controls and was not used). Everything under "Proposed" is a design proposal, not a measurement.</p>
+<p><strong>Verdict.</strong> One operator on one shoot on one computer works: Jev 1.93 of 4, usable with some gaps. A team of ten across several events does not: 0.18 of 4, not usable (0.82). The configuration for twenty computers scores 0.36 of 4, not ready (0.65). The largest single blocker is that each computer holds its own database, player library and one local identity, and no record says who did what (Jev 0.99).</p>
+<h3>16.1 What the built flows do at scale</h3>
+<div class="tablewrap" tabindex="0" role="group" aria-label="Table, scrolls sideways on narrow screens"><table>
+<thead>
+<tr><th>Flow</th><th>Built today (read from code)</th><th>What breaks with a team</th></tr>
+</thead>
+<tbody>
+<tr><td>Identity</td><td>Local credentials file, one keyring identity per computer, no in-app user admin. No table has a user or actor column; updates are unconditional with no version or lock.</td><td>Two operators cannot work on one shoot and see each other; no decision can be traced to a person.</td></tr>
+<tr><td>Processing</td><td>One global queue ordered by priority then id across all shoots. 2 workers, 4 inference threads. A job killed during its third attempt stays running after restart.</td><td>Another shoot's analysis (100) runs before any shoot's finishing stages (300–500). A stuck job blocks its shoot's finishing for good.</td></tr>
+<tr><td>Review</td><td>Review screen loads 400 faces, least confident first, no paging. Confirm All covers only those. One modal per cluster; no bulk naming; no shortcuts for confirm or reject. Naming one face re-runs recognition for the whole shoot.</td><td>Faces beyond 400 cannot be reached. Throughput per operator is bounded by clicks and by whole-shoot reruns.</td></tr>
+<tr><td>Lists</td><td>Nothing virtualised or paginated; fixed caps of 400, 2,000, 5,000; shoots list unbounded with 7 subqueries per shoot, refetched on every progress event.</td><td>Slow and incomplete views as libraries grow; clustering compares all pairs and only warns above 25,000 faces.</td></tr>
+<tr><td>Export</td><td>Creates one shortcut per file (.lnk or Finder alias); copies nothing; no verification; first error aborts with no resume.</td><td>A shortcut folder breaks when the original moves, and cannot be handed to a client or another site.</td></tr>
+<tr><td>Players</td><td>One global people table, names unique, reused across shoots on the same computer.</td><td>Cannot be shared across computers or sites; no event scope.</td></tr>
+<tr><td>Safety</td><td>Clear all recognition data deletes every player and face in every shoot behind one confirm. Cache clear has no confirm. Activity log has no actor, never trims, no screen shows it.</td><td>Any operator can wipe the whole library; nothing records who did.</td></tr>
+</tbody>
+</table></div>
+<h3>16.2 What the built configuration does across a fleet</h3>
+<div class="tablewrap" tabindex="0" role="group" aria-label="Table, scrolls sideways on narrow screens"><table>
+<thead>
+<tr><th>Area</th><th>Built today</th><th>Fleet risk</th></tr>
+</thead>
+<tbody>
+<tr><td>Shared secret</td><td>One bearer token, held in an environment variable on every computer and on the backend, compared with plain equality. No TLS, CORS or rate limit on the backend. No timeout on the desktop HTTP client.</td><td>A leak from any one machine exposes signing for all. Jev picked this as the first gap to close (0.87).</td></tr>
+<tr><td>Release</td><td>Version typed by hand in 5 files. No CI on this branch. No code signing. No updater. Deployment document describes a workflow, scripts and a sidecar that do not exist here.</td><td>Installers show as unknown publisher; every upgrade is a manual visit.</td></tr>
+<tr><td>Settings</td><td>One JSON row in each local database. Worker and thread caps are compile-time.</td><td>Two operators can get different recognition results from the same footage.</td></tr>
+<tr><td>Models</td><td>Not bundled; downloaded from GitHub with no checksum; chosen by filename then largest file.</td><td>Tampered or mismatched model files go unnoticed; results differ between machines.</td></tr>
+<tr><td>Disk and logs</td><td>Log file never rotates; activity log never trimmed; caches have no cap.</td><td>Disks fill silently on busy machines.</td></tr>
+<tr><td>Visibility</td><td>No telemetry or crash reporting.</td><td>The business learns of a failure only when an operator reports it.</td></tr>
+</tbody>
+</table></div>
+<p>Sound already, and to keep: a content security policy with the asset protocol off, narrow Tauri permissions, clamped settings, GPU-to-CPU fallback, safe floors on catalogue limits and Argon2 parameters, and the device key held in the OS keyring.</p>
+<h3>16.3 Proposed additions</h3>
+<p><strong>Event layer.</strong> Add an <code>event</code> above <code>shoot</code> (tournament, season or client) with its own scope for roster, access and archive policy. Players stay one library per organisation, referenced by events, with an explicit merge workflow and per-event team assignment. Today there is no event scope and names are globally unique, so two people with the same name cannot exist.</p>
+<p><strong>Queue fairness.</strong> Replace one global priority order with per-library and per-event fair scheduling: priority orders work within a shoot, a round-robin or weighted share orders shoots, and an operator can raise an event's weight for a deadline. A stage dependency check replaces the sleep-and-requeue deferral. Add a stuck-job rule: a lease that expires after the last attempt moves the job to failed, never leaves it running, and shows in a failed-jobs screen (<code>list_failed_jobs</code> exists with no screen today).</p>
+<p><strong>Review at volume.</strong> Targets, to be measured: every suggested face reachable through paging or virtual lists; keyboard confirm, reject and assign; range select; bulk naming from cluster lists; a review queue assignable to an operator; recognition reruns scoped to the changed person, not the whole shoot; merge, split and ignore cluster commands given screens; albums regenerated in the background after decisions. Record who decided each label and when (section 11 already requires immutable review audit).</p>
+<p><strong>Export decision.</strong> The target describes verified copies; the app makes shortcuts. Decide the intended product: keep shortcuts as a fast local mode, and add verified copy (checksum, resumable, per-file report, never into the source folder) as the delivery mode for clients and other sites. The first error must not abort the run.</p>
+<p><strong>Destructive actions and roles.</strong> Clear-all, delete-player, delete-shoot, cache clear and settings changes need a role, a typed confirmation naming the scope, and an audit record with the actor. Prefer archive over delete, with retention before purge.</p>
+<p><strong>Fleet operations.</strong> One source of version truth and a tagged release pipeline: CI running the workspace tests and clippy, signed Windows and macOS installers, an update channel with staged rollout and rollback, and an SBOM. Central settings: a signed policy file or server-held configuration for recognition thresholds, accelerator and model version, with a per-machine override that is recorded. Model manifest with checksums and a pinned version per release. Log rotation and size caps, cache quota with eviction, and opt-in crash and health reporting that never contains faces, paths or keys. Timeouts and retry policy on every outbound call.</p>
+<p><strong>Secrets.</strong> Replace the shared token with per-user, per-device credentials checked by the backend through IAM (section 11); keys in a secret store, not environment variables or standard output; rotation and revocation. The backend gets TLS at its ingress, rate limits and request IDs.</p>
+<p><strong>Operating the business.</strong> Define service levels for ingest-to-review turnaround per shoot; capacity planning from measured throughput per GPU; a runbook per failure class; onboarding and offboarding of operators through IAM; and a per-event cost and storage view. All of these depend on the measurements in section 13, which do not exist yet.</p>
+<h3>16.4 How the target and the proposals fit the gaps</h3>
+<div class="tablewrap" tabindex="0" role="group" aria-label="Table, scrolls sideways on narrow screens"><table>
+<thead>
+<tr><th>Gap</th><th>Section that addresses it</th><th>Still missing</th></tr>
+</thead>
+<tbody>
+<tr><td>No shared data or identity</td><td>10 (PostgreSQL), 11 (IAM), 12 (team server)</td><td>Event layer, roster sharing across sites</td></tr>
+<tr><td>Stuck or unfair queue</td><td>09 (leases, retries, dependencies)</td><td>Fair scheduling across shoots and events; failed-jobs screen</td></tr>
+<tr><td>Review capped at 400</td><td>07 (cursor paging, ETag)</td><td>Review throughput targets, bulk and keyboard flows, scoped reruns</td></tr>
+<tr><td>Export shortcuts</td><td>08 (verified transfer for archive)</td><td>Decision on export product; verified client delivery</td></tr>
+<tr><td>No audit or roles</td><td>11 (audit, RBAC)</td><td>Actor on every decision; guarded destructive actions</td></tr>
+<tr><td>Shared token</td><td>11, flow F06</td><td>Migration plan off the token; secret store</td></tr>
+<tr><td>Release and fleet</td><td>14 (CI/CD list, signed builds)</td><td>Update channel, central settings, model manifest, crash reporting, version source</td></tr>
+<tr><td>Disk and logs</td><td>13 (observability)</td><td>Rotation, quotas, eviction</td></tr>
+</tbody>
+</table></div>
+<h3>16.5 Local storage and several users at once</h3>
+<p>Proposed, not built. The built app holds one SQLite file per computer in WAL mode with a pool of 8 connections and a 10 s busy timeout; updates are unconditional and nothing stops a second copy opening the same file. SQLite documents that WAL does not work over a network filesystem. So two operators pointing two copies at one shared folder would corrupt or overwrite each other. The rule for any local or NAS storage is that <strong>one server process owns the database and every operator goes through its API</strong>. The files split into three kinds with three different rules:</p>
+<div class="tablewrap" tabindex="0" role="group" aria-label="Table, scrolls sideways on narrow screens"><table>
+<thead>
+<tr><th>Data</th><th>Where it lives</th><th>Who may write</th><th>How concurrent use is handled</th></tr>
+</thead>
+<tbody>
+<tr><td>Originals (RAW, JPEG, video)</td><td>NAS or local disk, mounted read-only</td><td>Nobody through this app</td><td>Any number of simultaneous readers. The server reads them; clients get previews and ranges over HTTPS, never the share.</td></tr>
+<tr><td>Database (metadata, decisions, jobs)</td><td>Local SSD of the server host, never on the NAS share</td><td>Server only</td><td>Parallel sessions: each user request is its own short transaction, so many reviewers read and write at once. PostgreSQL readers never block writers.</td></tr>
+<tr><td>Derived files (thumbnails, proxies, face crops)</td><td>Server SSD cache</td><td>Server workers only</td><td>Written to a temp file, then atomically published, keyed by asset and pipeline version. Readers see the old or the new file, never half.</td></tr>
+<tr><td>Exports</td><td>Separate writable share</td><td>Export job only</td><td>One job per destination; destination allowlist; never inside the source folder.</td></tr>
+</tbody>
+</table></div>
+<p><strong>Parallel or queued? Both, split by cost.</strong></p>
+<ul>
+<li><strong>Interactive work runs in parallel sessions.</strong> Confirm, reject, rate, name, group. Each is a small transaction with a revision number. Ten reviewers can do this at the same time. Size the connection pool per role (API, jobs, transfers) so heavy work cannot starve review.</li>
+<li><strong>Heavy work is queued.</strong> Scan, decode, face analysis, clustering, proxies, export and archive go through the durable job queue with leases. The number of workers is set by hardware (GPU memory, disk and NAS throughput), not by how many users are signed in. Users see queue position and progress; a job claims once (<code>FOR UPDATE SKIP LOCKED</code>), so two workers never take the same file.</li>
+<li><strong>Two people editing the same record is a conflict, not a race.</strong> Every editable record carries a revision. A write sends the revision it read; if it changed, the server answers 412 and the client shows the other person's change. A human-confirmed label is never silently overwritten (the rule in section 10). To avoid most collisions, assign review queues: a shoot's unreviewed faces are split by operator, so two people are not shown the same face.</li>
+<li><strong>Locks only where needed.</strong> Merging players, deleting a shoot and regenerating albums take a short exclusive lease on that entity and say who holds it; everything else stays lock-free.</li>
+<li><strong>Whole-shoot reruns must not freeze others.</strong> Recognition after a name change runs as a queued job scoped to the changed person; reviewers keep working and get an event when it finishes.</li>
+</ul>
+<p><strong>Standalone mode on one computer</strong> keeps the same shape (local server, local PostgreSQL), so a second window or app instance on the same machine is simply a second session against the same server. A lock file in the app state folder makes a second launch attach to the running server instead of opening the data directory itself. Test gate: ten simulated reviewers plus a full ingest against one library, with no lost decisions, no duplicate jobs and review latency within the section 13 target.</p>
+<p>The face-model licence (A09) remains the commercial blocker regardless of the items above.</p>
+<h2 id="s17">17 · References and provenance</h2>
+
+<ul>
+<li>Supplied SKWAD Media Organiser architecture (<code>index.html</code>, 17 Nov 2026, V2.0 @ 1bec6df): baseline and reported metrics, sections 01–14. All target designs and thresholds in this document are proposals unless explicitly labeled baseline.</li>
+<li>Corrections in R2.1: checked against the repository at V2.0 @ 1bec6df on 17 Nov 2026 (<code>crates/database/src/schema.sql</code>, migrations 005 and 007, <code>repo/jobs.rs</code>, <code>vector.rs</code>, <code>stages.rs</code>, <code>settings.rs</code>, <code>worker.rs</code>, <code>crates/catalogue</code>) and reviewed with Jev, which passed every known-answer control. Nothing was built, run or load-tested for this copy.</li>
+<li><a href="https://www.postgresql.org/docs/current/runtime-config-connection.html">PostgreSQL connection settings</a> — default port 5432; no Unix socket by default on Windows.</li>
+<li><a href="https://www.postgresql.org/docs/current/sql-select.html">PostgreSQL SELECT locking</a> — concurrent queue claiming.</li>
+<li><a href="https://www.postgresql.org/docs/current/app-pgdump.html">PostgreSQL pg_dump</a> — logical backup and restore planning.</li>
+<li><a href="https://github.com/pgvector/pgvector">pgvector</a> — vector operator classes and indexing; applies only where the extension has been enabled after a benchmark.</li>
+<li><a href="https://www.rfc-editor.org/rfc/rfc8252.html">RFC 8252 — OAuth for native apps</a> — loopback redirect and PKCE guidance; IAM support still requires testing.</li>
+<li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html">AWS S3 presigned URLs</a> — conditional reference for scoped object transfer; not proof of SKWAD Drive capabilities.</li>
+</ul>
+<footer>SKWAD Media Organiser · PostgreSQL-first target R2.1 (corrected copy of R2) · Not an implementation certification</footer></main></div></body></html>

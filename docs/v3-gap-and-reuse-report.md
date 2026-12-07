@@ -20,10 +20,12 @@ code run for this report is the new `skwad-ingest` crate (section 7).
 3. **All four branches named in the handoff exist, and all four descend from `88d30ec`.** V2.0 is an
    ancestor of every one of them. "Build V3 on V2.0" and "build V3 on `version-1.1`" are the same
    history; the choice is how much of that branch to adopt.
-4. **Recommendation, for the owner to confirm:** base the central work (R2) on `version-1.1`, after
-   the P0 audit has built it, run its tests and had its sign-in and backend reviewed. Writing a
+4. **Recommendation, for the owner to confirm:** base the central work (R2) on `version-1.1`, on two
+   conditions: the first three security findings in section 10 are fixed before the server is
+   reachable by anyone but its own machine, and the merge with the design-system work is settled
+   (section 4). The audit in section 10 built it and ran its tests, and 267 passed. Writing a
    PostgreSQL replacement of the `database` crate from V2.0 would repeat work that is already done
-   once. The cost of adopting it is in section 4.
+   once.
 5. **What `version-1.1` does not have is the heart of the handoff:** permanent asset identity
    (assets, versions, locations), `rev` concurrency, idempotency keys, an event outbox, OIDC login,
    audit logs, source markers and any ingest.
@@ -98,10 +100,14 @@ All figures are against `88d30ec`.
 uncommitted on `V2.0` and touches 18 files in the same folder plus a new stylesheet. Commit it, or
 decide which side wins, before choosing a base.
 
-**Unverified, and to settle in P0:** whether `version-1.1` builds from a clean clone; its tests
-(the server has a 688-line integration test file) need a PostgreSQL to run; the security of its
-sessions and machine tokens; whether its `/api/invoke/{command}` route enforces who may run what;
-and the macOS paths.
+**Settled by the audit (section 10):** it builds, its tests pass against a PostgreSQL, and
+`/api/invoke` has a two-tier check (administrator or any signed-in user) that is too coarse for the
+handoff. Still unverified: the macOS paths and the desktop crate's build.
+
+**Trial merge (read-only):** `version-1.1` merges into `V2.0` with no conflicts. Into `V2.1` it
+conflicts in 7 files, all of them frontend files the design-system commit also changed:
+`ProjectWorkspace.tsx`, `mediaBrowser.tsx`, `nestedCollections.tsx`, `processing.tsx`,
+`taggedMedia.tsx`, `workspace.css` and `styles.css`.
 
 ## 5. Where the handoff needs a decision or a correction
 
@@ -209,7 +215,7 @@ Full costs one more read of each copy. Say if quick should be the default.
    handoff's R1 asks. Needs a short design first.
 5. **PR 4.** Transfer: a manifest-driven resume around `rclone` or SFTP. Needs the venue line
    measurements.
-6. **P0 audit of `version-1.1`:** build it in a separate worktree with a PostgreSQL, run its tests,
+6. **P0 audit of `version-1.1`** (done, section 10): build it in a separate worktree with a PostgreSQL, run its tests,
    review its sign-in, machine tokens and `/api/invoke`, then decide the base for R2.
 
 ## 9. How this was checked
@@ -225,5 +231,69 @@ Full costs one more read of each copy. Say if quick should be the default.
 - **Run:** the `skwad-ingest` tests and clippy, and the deliberate-break checks. `cargo test
   --workspace` and `cargo clippy --workspace --all-targets -- -D warnings` are recorded in the
   hand-over message of this change.
-- **Not done:** building or running any other branch, starting a PostgreSQL, reading the server's
-  security code, macOS, and any NAS or network measurement.
+- **Audit of `version-1.1` (section 10):** built and tested in a separate worktree against a
+  throwaway PostgreSQL 18 on a free port with its own data folder; the server was started and one
+  finding was reproduced against it. The machine's own PostgreSQL services were not used.
+- **Not done:** the desktop crate and macOS on `version-1.1`, a deeper security review (this was a
+  focused read of sign-in, sessions, machine tokens, the command route and file access, not a
+  penetration test), and any NAS or network measurement.
+
+## 10. Audit of `version-1.1` (P0)
+
+Commit `fb76045` (`beta-v1.0.0`), in a separate git worktree. PostgreSQL 18.4 as a throwaway
+instance on a free port, with its own data folder and password authentication; the machine's own
+PostgreSQL services were not touched.
+
+### Does it build and pass?
+
+| Crate | Result |
+| --- | --- |
+| `skwad-database` | 118 passed, 0 failed |
+| `skwad-app-core` | 122 passed, 0 failed |
+| `skwad-server` | 22 unit and 5 end-to-end passed, 0 failed |
+
+Total 267 passed, 1 ignored. All three crates built from a clean checkout. One test failed on the
+first run (`connection_failures_are_classified_by_cause`) because the throwaway server trusted every
+local connection and the test needs one that demands a password. It passed once the server did, so
+that was the setup and not the code. The desktop crate was not built or tested.
+
+**A hazard in its test setup:** the database tests default to
+`postgres://postgres:postgres@localhost:5432/skwad_test`: the superuser, a fixed port, and a
+shared server. Run with defaults on a machine like this one, they would write schemas into a real
+server. Always set `SKWAD_TEST_DATABASE_URL`. The repository's no-fixed-ports rule applies here.
+
+### Security findings
+
+Ordered by what I would fix first. Reading the code found all five; the first was also reproduced.
+
+| # | Finding | Evidence | Fix |
+| --- | --- | --- | --- |
+| 1 | **Shared seed password, account takeover.** With no credential file, the server writes 23 named staff accounts (1 administrator, 22 members) that all share one password hard-coded in the source, and so in git history. The server forces a password change, which does not help: whoever knows the shared password can set the first password and own the account. | Reproduced on a running server. With the shared password: sign-in answered "password change required"; setting a new password returned an administrator session; an admin-only command ran with it; and the real owner could no longer sign in. A member account behaved the same way. Source: `SEED_PASSWORD`, `SEED_USERS` and `seed_local_auth` in `app-core/src/api/catalogue.rs`. | Remove the seeding. Create accounts through the provisioning tool with a per-person temporary password, or move to the identity provider. Rotate the password that is in history. Do not keep real staff names in source. |
+| 2 | **No limit on sign-in attempts.** `sign_in_skwad` is a public command and no throttle or lockout was found. | A search for rate limit, lockout, throttle and attempts found nothing. | Throttle per account and per address. |
+| 3 | **`create_shoot` accepts any folder.** It checks only that the path is a directory, so `SKWAD_SERVER_MEDIA_ROOTS` confines the folder picker and the catalogue download, not the command. Any signed-in user can index any folder the server can read through `/api/invoke`, then fetch its media files. | `create_shoot` in `app-core/src/api/commands.rs`; `resolve_within_roots` is used only in the picker and `catalogues.rs`. With no roots set the picker lists every drive. The startup warning says the picker is "disabled"; the code lists drives. | Enforce the roots inside the command, and refuse to start a network-reachable server with none. |
+| 4 | **Authorization is two tiers.** Ten commands need the administrator role (audited); everything else is open to any signed-in user, including deleting indexes and merging people. Nothing is scoped to a project or an asset. | `ADMIN_COMMANDS` and `invoke` in `server/src/lib.rs`. | The per-project roles of handoff section 6. This is the main gap to the handoff, not a bug. |
+| 5 | **A late result is stored.** `work::result` checks the lease, then stores the analysis, then completes the job under the lease token. If the lease lapsed and another worker took the job in between, the late analysis is already in the database; the log says it arrived late, and the job is left alone. The handoff requires that a stale worker cannot publish. | `result` in `server/src/work.rs`. The job-state writes themselves (`complete`, `fail`, heartbeat) are correctly gated on the token in one statement. | Apply the analysis in the same transaction as the token-checked completion. |
+
+Smaller: session tokens are kept in clear text in `auth/sessions.json`; the event stream and media
+accept the token in the query string (it can reach browser history, and the request logger records
+the address at debug level); the default bind port (8420) is fixed, though it can be overridden.
+
+### What is good
+
+- **Machine tokens:** stored only as a BLAKE3 hash, shown once at enrolment, revocable, and checked
+  by their own middleware, separate from a person's session.
+- **Leases:** every worker write is gated on a fencing token in a single `UPDATE`; claims use
+  `FOR UPDATE SKIP LOCKED`; an expired lease is reaped rather than all running jobs being
+  requeued at start.
+- **Defaults:** the server binds to the loopback address unless told otherwise, and has TLS
+  support. Sessions have a configurable lifetime. Session tokens carry 256 bits of randomness.
+- **Cross-origin:** an explicit list of origins, not a wildcard.
+- **Tests:** a real PostgreSQL per test through a private schema each, with stale ones swept.
+
+### Verdict
+
+Adopt it as the base for R2, with findings 1 to 3 fixed before the server is reachable beyond its
+own machine, and 4 and 5 designed into R2 (they are the handoff's permissions and concurrency
+sections). Merge cost is small against `V2.0` and limited to seven frontend files against `V2.1`.
+What it still lacks is the handoff's identity model, `rev` concurrency, idempotency, an outbox,
+OIDC and audit logs: those are R2 work either way.
