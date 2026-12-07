@@ -1,0 +1,91 @@
+# SKWAD team server: skwad-server + PostgreSQL, for a Linux host.
+#
+# Smoke-tested once on Docker Desktop, not on a real Linux host (see README.md). Copy .env.example to .env and fill it in
+# first: every value marked "required" below makes `docker compose` stop with
+# a message rather than guess.
+#
+# No port number is written in this file. The ports come from .env, and
+# PostgreSQL is not published outside the compose network at all.
+
+name: skwad-server
+
+services:
+  postgres:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    # The port is a setting, not a built-in. Nothing publishes it to the host.
+    command: ["postgres", "-c", "port=${SKWAD_DB_PORT:?set SKWAD_DB_PORT in .env}"]
+    environment:
+      POSTGRES_USER: skwad
+      POSTGRES_DB: skwad
+      POSTGRES_PASSWORD: ${SKWAD_DATABASE_PASSWORD:?set SKWAD_DATABASE_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -p ${SKWAD_DB_PORT} -U skwad -d skwad"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  skwad-server:
+    build:
+      context: .
+      # A version-1.1 checkout that contains crates/server. The server's code
+      # is not on the branch this folder lives on.
+      additional_contexts:
+        source: ${SKWAD_SOURCE:?set SKWAD_SOURCE in .env to a version-1.1 checkout}
+    image: skwad-server:local
+    init: true
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # Listening address inside the container; clients reach it through the
+      # published port below.
+      SKWAD_SERVER_BIND: 0.0.0.0:${SKWAD_PORT:?set SKWAD_PORT in .env}
+      # The password has to be in the URL. skwad-server (version-1.1) builds its
+      # database settings with PgConfig::from_url when SKWAD_DATABASE_URL is
+      # set, and that path never reads SKWAD_DATABASE_PASSWORD, so a URL without
+      # a password fails with "invalid configuration" (found by the smoke test).
+      # Use letters and digits only in the password, or percent-encode it.
+      SKWAD_DATABASE_URL: postgres://skwad:${SKWAD_DATABASE_PASSWORD}@postgres:${SKWAD_DB_PORT}/skwad
+      # Required by the server on any non-loopback address. These are the
+      # container-side paths of the NAS mounts below.
+      SKWAD_SERVER_MEDIA_ROOTS: /media
+      SKWAD_SERVER_OUTPUT_ROOTS: /output
+      # Empty means no certificate (plain http). Set both after `tls create`.
+      SKWAD_SERVER_TLS_CERT: ${SKWAD_SERVER_TLS_CERT:-}
+      SKWAD_SERVER_TLS_KEY: ${SKWAD_SERVER_TLS_KEY:-}
+      # Where this machine's own state lives, including its machine id (the
+      # name on the job queue's leases). The default is under /var/lib/SKWAD,
+      # which the container user cannot write, so the id would change on every
+      # restart (found by the smoke test). The library volume keeps it.
+      SKWAD_SERVER_MACHINE_SETTINGS: /library/machine/settings.json
+      # false: scan and index here, leave face analysis to enrolled workers.
+      SKWAD_SERVER_LOCAL_ANALYSIS: ${SKWAD_SERVER_LOCAL_ANALYSIS:-true}
+      SKWAD_SERVER_AI_WORKERS: ${SKWAD_SERVER_AI_WORKERS:-}
+    ports:
+      # Host address : host port : container port. Leave SKWAD_HOST_PORT empty
+      # and Docker picks a free one (`docker compose port skwad-server
+      # ${SKWAD_PORT}` shows which); set it once the server has a fixed address.
+      - "${SKWAD_LISTEN_ADDRESS:-127.0.0.1}:${SKWAD_HOST_PORT:-}:${SKWAD_PORT}"
+    volumes:
+      - library:/library
+      - cache:/cache
+      # The two face models, placed by hand (README, step 3). Read only.
+      - ./models:/library/models:ro
+      # The NAS, already mounted on the Linux host (README, step 2).
+      - ${SKWAD_MEDIA_HOST_PATH:?set SKWAD_MEDIA_HOST_PATH in .env}:/media:ro
+      - ${SKWAD_OUTPUT_HOST_PATH:?set SKWAD_OUTPUT_HOST_PATH in .env}:/output
+    healthcheck:
+      test: ["CMD", "skwad-healthcheck"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 3
+
+volumes:
+  pgdata:
+  library:
+  cache:
