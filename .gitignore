@@ -35,3 +35,7 @@ supabase/.temp/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Jev and Laya requests, screenshots and answers (see CLAUDE.md)
+.data/
+tools/jev/*.answers.json

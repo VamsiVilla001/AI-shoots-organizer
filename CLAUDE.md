@@ -22,6 +22,49 @@ packages/shared-types/  TypeScript mirrors of the IPC types
 - App data lives in `%APPDATA%\com.skwad.mediaorganiser`. Never test against it: use a copy
   or a temp directory.
 
+## How to work on this code (Karpathy guidelines)
+
+Four rules, from Andrej Karpathy's notes on how language models go wrong when they
+write code. They sit on top of the Jev and Laya rules below and the commands above.
+
+1. **Think before coding.** State what you are assuming. If a request has two readings,
+   or the code contradicts what was asked, say so and ask before building. Do not pick
+   quietly. Say what you would trade away, and push back when a simpler way exists.
+2. **Simplicity first.** Write the least code that does what was asked. No feature,
+   option, abstraction or error path nobody asked for. If 50 lines would do, do not write
+   200. Do not build anything in the plan's "Out of scope" section.
+3. **Surgical changes.** Touch only what the request needs. Match the style around it.
+   Do not tidy, reformat or rename neighbouring code, and do not "improve" things that
+   are not broken. Clean up only the mess your own change made. If you notice something
+   else, mention it and leave it.
+4. **Goal-driven execution.** Turn each request into a check that can pass or fail
+   (a test that fails first, a command that returns a number, a screenshot that matches),
+   then loop until it passes. Report what you ran and what it returned. "Done" means
+   `cargo test --workspace` and clippy pass, not that the code looks right.
+
+How they apply here:
+
+- **Unclear or contradictory request:** ask once, with the two readings, before writing.
+  Docs and the server folder are not the app: when the user says "do not change the app",
+  edit only what was named.
+- **Before changing code**, find who depends on it with CodeGraph (below) and read the
+  blast radius it prints. Fix what is asked, not the callers' style.
+- **Findings from a review** (a bug in `version-1.1`, a missing test) go in the report or
+  the docs. Do not fix them in the same change unless asked.
+
+## CodeGraph
+
+The repository is indexed (`.codegraph/`, 133 files, kept out of git by its own
+`.gitignore`). Use it before `grep` or reading files to find code:
+
+- MCP tool `codegraph_explore`, or `codegraph explore "<symbols or question>"` in a shell.
+  It prints the symbols' source, the call paths between them and the callers to check.
+- `codegraph sync` brings the index up to date after edits; `codegraph status` shows it.
+  Rebuild with `codegraph index` if results look stale.
+- The index covers this checkout only. `version-1.1` (`D:\audit-v11\src`) is a separate
+  worktree with its own index (200 files, kept out of git the same way). To query it,
+  pass `projectPath` to `codegraph_explore`, or run `codegraph explore` from that folder.
+
 ## No port clashes
 
 Several applications run on this computer at the same time, so nothing this project starts
