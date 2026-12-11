@@ -25,7 +25,7 @@ use skwad_database::models::{Job, JobState, Media};
 use skwad_database::repo::jobs::{self, WorkerLane};
 use skwad_database::repo::media as media_repo;
 
-use crate::analysis::{apply_analysis, AnalysisOutput};
+use crate::analysis::{apply_analysis_for_job, AnalysisOutput};
 use crate::settings::AppSettings;
 use crate::state::AppState;
 
@@ -116,8 +116,9 @@ pub trait JobSource: Send + Sync {
     /// spent on a job that then blocks on models.
     fn source_path(&self, job: &Job, media: &Media) -> std::result::Result<PathBuf, WorkError>;
 
-    /// Hands a computed analysis to whoever writes the library. The job is
-    /// settled separately, through [`Self::complete`].
+    /// Hands a computed analysis to whoever writes the library, who stores it
+    /// and settles the job together, under the lease. [`Self::complete`] then
+    /// reports how that went.
     fn deliver(&self, job: &Job, media: &Media, output: AnalysisOutput) -> std::result::Result<(), WorkError>;
 }
 
@@ -176,6 +177,10 @@ impl HeldLeases {
 pub struct LocalJobSource {
     state: Arc<AppState>,
     leases: Arc<HeldLeases>,
+    /// Analysis jobs settled by [`JobSource::deliver`], which writes the
+    /// result and completes the job in one transaction. [`JobSource::complete`]
+    /// reports what it found, as the remote source does.
+    settled: parking_lot::Mutex<HashMap<i64, Settled>>,
 }
 
 impl LocalJobSource {
@@ -183,6 +188,7 @@ impl LocalJobSource {
         Self {
             state,
             leases: Arc::new(HeldLeases::default()),
+            settled: parking_lot::Mutex::new(HashMap::new()),
         }
     }
 
@@ -272,6 +278,10 @@ impl JobSource for LocalJobSource {
     }
 
     fn complete(&self, job: &Job) -> Settled {
+        if let Some(settled) = self.settled.lock().remove(&job.id) {
+            self.leases.drop_lease(job.id);
+            return settled;
+        }
         let outcome = self
             .state
             .db
@@ -362,10 +372,19 @@ impl JobSource for LocalJobSource {
         Ok(PathBuf::from(&media.path))
     }
 
-    fn deliver(&self, _job: &Job, media: &Media, output: AnalysisOutput) -> std::result::Result<(), WorkError> {
-        apply_analysis(&self.state.db, &self.state.video_frames, media, output)
-            .map(|_| ())
-            .map_err(|error| WorkError::Failed(error.to_string()))
+    fn deliver(&self, job: &Job, media: &Media, output: AnalysisOutput) -> std::result::Result<(), WorkError> {
+        let outcome = apply_analysis_for_job(
+            &self.state.db,
+            &self.state.video_frames,
+            media,
+            output,
+            job.id,
+            Self::token_of(job),
+        )
+        .map_err(|error| WorkError::Failed(error.to_string()))?;
+        let settled = if outcome.is_some() { Settled::Done } else { Settled::LeaseLost };
+        self.settled.lock().insert(job.id, settled);
+        Ok(())
     }
 }
 

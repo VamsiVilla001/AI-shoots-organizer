@@ -10,8 +10,9 @@
 
 use serde::{Deserialize, Serialize};
 use skwad_database::models::{BoundingBox, Media, MediaType, NewFace, ProcessingStatus};
-use skwad_database::repo::{faces, media as media_repo, video as video_repo};
-use skwad_database::Database;
+use skwad_database::client::Db;
+use skwad_database::repo::{faces, jobs, media as media_repo, video as video_repo};
+use skwad_database::{Database, DbError};
 use skwad_media_core::VideoFrameCache;
 
 use crate::pipeline::{AnalysisOutcome, PipelineError, Result};
@@ -71,17 +72,48 @@ impl AnalysisOutput {
 
 /// Writes an analysis into the library. Re-analysis replaces, never appends:
 /// the file's previous detections, timeline entries, sample frames and cached
-/// review frames all go first.
+/// review frames all go. The database half is one transaction, so a failure
+/// part way through leaves the previous analysis as it was.
 pub fn apply_analysis(
     db: &Database,
     video_frames: &VideoFrameCache,
     item: &Media,
     output: AnalysisOutput,
 ) -> Result<AnalysisOutcome> {
+    db.transaction(|tx| write_analysis(tx, item, &output))?;
+    Ok(publish_review_frames(video_frames, item, &output))
+}
+
+/// [`apply_analysis`] for a leased job: the lease is checked, the analysis
+/// written and the job completed in one transaction, with the job row locked
+/// throughout. `None` when `token` no longer holds the lease; nothing was
+/// written then.
+pub fn apply_analysis_for_job(
+    db: &Database,
+    video_frames: &VideoFrameCache,
+    item: &Media,
+    output: AnalysisOutput,
+    job_id: i64,
+    token: &str,
+) -> Result<Option<AnalysisOutcome>> {
+    let settled = db.transaction(|tx| {
+        if jobs::lock_held(tx, job_id, token)?.is_none() {
+            return Ok(false);
+        }
+        write_analysis(tx, item, &output)?;
+        if !jobs::complete(tx, job_id, token)? {
+            return Err(DbError::other("the job changed while its row was locked"));
+        }
+        Ok(true)
+    })?;
+    Ok(settled.then(|| publish_review_frames(video_frames, item, &output)))
+}
+
+/// Every database write of an analysis, on the caller's connection, so it
+/// lands inside whatever transaction the caller holds.
+pub fn write_analysis(conn: &mut dyn Db, item: &Media, output: &AnalysisOutput) -> skwad_database::Result<()> {
     if let Some(reason) = &output.skipped {
-        let mut conn = db.conn()?;
-        media_repo::set_status(&mut conn, item.id, ProcessingStatus::Skipped, Some(reason))?;
-        return Ok(AnalysisOutcome::default());
+        return media_repo::set_status(conn, item.id, ProcessingStatus::Skipped, Some(reason));
     }
 
     let is_video = item.media_type == MediaType::Video.as_str();
@@ -93,67 +125,64 @@ pub fn apply_analysis(
                 source = orientation,
                 "correcting stale orientation before storing face analysis"
             );
-            let mut conn = db.conn()?;
-            media_repo::set_orientation(&mut conn, item.id, orientation)?;
+            media_repo::set_orientation(conn, item.id, orientation)?;
         }
     }
 
-    {
-        let mut conn = db.conn()?;
-        faces::delete_for_media(&mut conn, item.id)?;
-        if is_video {
-            video_repo::delete_for_media(&mut conn, item.id)?;
-            video_repo::delete_sample_frames(&mut conn, item.id)?;
+    faces::delete_for_media(conn, item.id)?;
+    if is_video {
+        video_repo::delete_for_media(conn, item.id)?;
+        video_repo::delete_sample_frames(conn, item.id)?;
+    }
+    for at in &output.sample_times {
+        video_repo::insert_sample_frame(conn, item.id, *at)?;
+    }
+    for face in &output.faces {
+        let face_id = faces::insert(
+            conn,
+            &NewFace {
+                media_id: item.id,
+                shoot_id: item.shoot_id,
+                bbox: face.bbox,
+                landmarks: face.landmarks.clone(),
+                detection_confidence: face.detection_confidence,
+                embedding: face.embedding.clone(),
+                quality: Some(face.quality),
+                frame_time: face.frame_time,
+                crop_path: None,
+                model_key: Some(output.embedder_key.clone()),
+            },
+        )?;
+        // Videos additionally get a timeline entry, filled in with a
+        // person once recognition runs.
+        if let Some(at) = face.frame_time {
+            video_repo::insert(conn, item.id, None, Some(face_id), at, face.detection_confidence)?;
         }
     }
-    if is_video {
+
+    media_repo::set_status(conn, item.id, ProcessingStatus::Analysed, None)?;
+    media_repo::refresh_face_count(conn, item.id)?;
+    Ok(())
+}
+
+/// The file-system half, run only after the database committed: the video's
+/// old review frames go and the new ones are cached. A failure here is logged;
+/// the frames are a cache.
+fn publish_review_frames(video_frames: &VideoFrameCache, item: &Media, output: &AnalysisOutput) -> AnalysisOutcome {
+    if output.skipped.is_some() {
+        return AnalysisOutcome::default();
+    }
+    if item.media_type == MediaType::Video.as_str() {
         if let Err(error) = video_frames.remove(&item.content_key) {
             tracing::warn!(video = %item.filename, %error, "could not clear stale review frames");
         }
     }
-
-    let outcome = output.outcome();
-    db.transaction(|conn| {
-        for at in &output.sample_times {
-            video_repo::insert_sample_frame(conn, item.id, *at)?;
-        }
-        for face in &output.faces {
-            let face_id = faces::insert(
-                conn,
-                &NewFace {
-                    media_id: item.id,
-                    shoot_id: item.shoot_id,
-                    bbox: face.bbox,
-                    landmarks: face.landmarks.clone(),
-                    detection_confidence: face.detection_confidence,
-                    embedding: face.embedding.clone(),
-                    quality: Some(face.quality),
-                    frame_time: face.frame_time,
-                    crop_path: None,
-                    model_key: Some(output.embedder_key.clone()),
-                },
-            )?;
-            // Videos additionally get a timeline entry, filled in with a
-            // person once recognition runs.
-            if let Some(at) = face.frame_time {
-                video_repo::insert(conn, item.id, None, Some(face_id), at, face.detection_confidence)?;
-            }
-        }
-        Ok(())
-    })?;
-
     for frame in &output.review_frames {
         if let Err(error) = video_frames.store_encoded(&frame.jpeg, &item.content_key, frame.timestamp) {
             tracing::warn!(video = %item.filename, at = frame.timestamp, %error, "could not cache tagged review frame");
         }
     }
-
-    {
-        let mut conn = db.conn()?;
-        media_repo::set_status(&mut conn, item.id, ProcessingStatus::Analysed, None)?;
-        media_repo::refresh_face_count(&mut conn, item.id)?;
-    }
-    Ok(outcome)
+    output.outcome()
 }
 
 /// A JSON round trip must not lose anything the database needs.
@@ -266,5 +295,109 @@ mod tests {
         let stored = media_repo::get_by_id(&mut conn, item.id).unwrap().unwrap();
         assert_eq!(stored.processing_status, "skipped");
         assert_eq!(stored.error.as_deref(), Some("video analysis is off"));
+    }
+
+    fn photo_row(db: &Database) -> Media {
+        let mut conn = db.conn().unwrap();
+        let shoot = shoots::create(&mut conn, "S", "C:\\s").unwrap();
+        let id = media_repo::upsert(
+            &mut conn,
+            &NewMedia {
+                shoot_id: shoot.id,
+                path: "C:\\s\\a.jpg".into(),
+                filename: "a.jpg".into(),
+                media_type: MediaType::Photo,
+                extension: "jpg".into(),
+                file_size: 1,
+                content_key: "photokey".into(),
+                captured_at: None,
+                normalized_relative_path: Some("a.jpg".into()),
+            },
+        )
+        .unwrap();
+        media_repo::get_by_id(&mut conn, id).unwrap().unwrap()
+    }
+
+    fn one_face(x: f64) -> AnalysisOutput {
+        AnalysisOutput {
+            faces: vec![FaceRecord {
+                bbox: BoundingBox { x, y: 0.1, w: 0.2, h: 0.2 },
+                landmarks: None,
+                detection_confidence: 0.9,
+                embedding: Some(vec![0.5, 0.5]),
+                quality: 0.7,
+                frame_time: None,
+            }],
+            embedder_key: "model-a".into(),
+            frames_analysed: 1,
+            ..Default::default()
+        }
+    }
+
+    /// Task 06: every database write of a re-analysis happens in the caller's
+    /// transaction, so a failure part way through leaves the earlier analysis
+    /// exactly as it was.
+    #[test]
+    fn a_failure_before_commit_leaves_the_previous_analysis_intact() {
+        let db = Database::open_test().unwrap();
+        let item = photo_row(&db);
+        db.transaction(|tx| write_analysis(tx, &item, &one_face(0.1))).unwrap();
+        let mut conn = db.conn().unwrap();
+        let before = faces::for_media(&mut conn, item.id).unwrap();
+        assert_eq!(before.len(), 1);
+
+        let failed = db.transaction(|tx| {
+            write_analysis(tx, &item, &one_face(0.6))?;
+            Err::<(), _>(skwad_database::DbError::other("injected after the replacement started"))
+        });
+        assert!(failed.is_err());
+
+        let after = faces::for_media(&mut conn, item.id).unwrap();
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].id, before[0].id, "the earlier detection survives, with whatever was confirmed on it");
+        let stored = media_repo::get_by_id(&mut conn, item.id).unwrap().unwrap();
+        assert_eq!(stored.processing_status, "analysed");
+        assert_eq!(stored.face_count, 1);
+    }
+
+    /// Task 14: the analysis write and the job's completion happen under the
+    /// current lease, in one transaction. A worker whose lease was reissued
+    /// publishes nothing, and a repeated delivery changes nothing.
+    #[test]
+    fn only_the_current_lease_holder_can_write_and_complete() {
+        use skwad_database::models::JobKind;
+
+        let db = Database::open_test().unwrap();
+        let cache_dir = tempfile::tempdir().unwrap();
+        let cache = VideoFrameCache::new(cache_dir.path());
+        let item = photo_row(&db);
+        let mut conn = db.conn().unwrap();
+        let job_id = jobs::enqueue(&mut conn, item.shoot_id, JobKind::AnalysePhoto, Some(item.id), 100, None).unwrap();
+        let a = jobs::claim_next(&mut conn, None, "worker-a").unwrap().unwrap();
+        let stale = a.token().unwrap().to_string();
+        conn.exec(
+            "UPDATE jobs SET lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = $1",
+            skwad_database::params![job_id],
+        )
+        .unwrap();
+        jobs::reap_expired(&mut conn).unwrap();
+        let b = jobs::claim_next(&mut conn, None, "worker-b").unwrap().unwrap();
+        let current = b.token().unwrap().to_string();
+
+        let late = apply_analysis_for_job(&db, &cache, &item, one_face(0.1), job_id, &stale).unwrap();
+        assert!(late.is_none(), "the stale holder is refused");
+        assert!(faces::for_media(&mut conn, item.id).unwrap().is_empty(), "and wrote nothing");
+        assert_eq!(jobs::get_by_id(&mut conn, job_id).unwrap().unwrap().state, "running");
+
+        let settled = apply_analysis_for_job(&db, &cache, &item, one_face(0.6), job_id, &current).unwrap();
+        assert_eq!(settled.map(|o| o.faces_detected), Some(1));
+        let done = jobs::get_by_id(&mut conn, job_id).unwrap().unwrap();
+        assert_eq!(done.state, "done");
+        assert_eq!(faces::for_media(&mut conn, item.id).unwrap().len(), 1);
+
+        let again = apply_analysis_for_job(&db, &cache, &item, one_face(0.6), job_id, &current).unwrap();
+        assert!(again.is_none(), "a second delivery is refused");
+        assert_eq!(faces::for_media(&mut conn, item.id).unwrap().len(), 1, "still one result");
+        assert_eq!(jobs::get_by_id(&mut conn, job_id).unwrap().unwrap().finished_at, done.finished_at);
     }
 }

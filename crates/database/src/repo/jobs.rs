@@ -376,6 +376,20 @@ pub fn complete(conn: &mut dyn Db, id: i64, token: &str) -> Result<bool> {
     Ok(n == 1)
 }
 
+/// The job, locked for the rest of the caller's transaction, if `token` still
+/// holds its lease. While the lock is held nothing else (the reaper, a new
+/// claim) can change the row, so the caller can write a result and then
+/// [`complete`] knowing the lease did not move in between.
+pub fn lock_held(conn: &mut dyn Db, id: i64, token: &str) -> Result<Option<Job>> {
+    conn.row_opt(
+        "SELECT * FROM jobs WHERE id = $1 AND lease_token = $2 AND state = 'running' FOR UPDATE",
+        params![id, token],
+    )?
+    .as_ref()
+    .map(map)
+    .transpose()
+}
+
 /// Records a failure. Below [`MAX_ATTEMPTS`] the job goes back to `queued` for
 /// another try; past it, it stays failed and surfaces in the UI. `None` when
 /// the lease was no longer held.
