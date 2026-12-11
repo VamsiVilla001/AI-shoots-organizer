@@ -12,8 +12,6 @@
 //! a human started it from a shell, and the caller falls back to running
 //! normally. Nothing about developing against it changes.
 
-#![cfg(windows)]
-
 use std::ffi::OsString;
 use std::sync::mpsc;
 use std::time::Duration;

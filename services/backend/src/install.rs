@@ -6,8 +6,6 @@
 //! separate keygen, a hand-written config file and an `icacls` invocation, and
 //! forgetting the last of those leaves the signing key world-readable.
 
-#![cfg(windows)]
-
 use std::path::Path;
 use std::process::Command;
 
