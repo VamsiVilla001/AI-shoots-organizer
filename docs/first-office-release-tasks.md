@@ -1,10 +1,19 @@
 # First office release implementation tasks
 
-Use this checklist with the [release scope](SKWAD-Media-Organiser-Handoff-rev3.md#9-first-office-release) and [runtime design](architecture/SKWAD-Consolidated-Architecture-Video-Intelligence-corrected.md#first-office-release-architecture). All tasks start open. Tasks can run in parallel once their listed prerequisites pass.
+Use this checklist with the [release scope](SKWAD-Media-Organiser-Handoff-rev3.md#9-first-office-release) and [runtime design](architecture/SKWAD-Consolidated-Architecture-Video-Intelligence-corrected.md#first-office-release-architecture). Tasks can run in parallel once their listed prerequisites pass.
 
 For each applicable task, record the release commit or installer version, environment, test result and evidence beside its ID. Use a disposable PostgreSQL database, test accounts, staging NAS folders and a read-only source fixture. Reserve clean machines and a second physical storage device for the installation, recovery and card-release tests. A passing unit test alone cannot close a gate that names office hardware or an editor.
 
 **Development setup, 11 December 2026.** Use this Windows PC, disposable accounts and local fixture folders while the office has no separate server or users. Use distinct folders for originals, incoming card copies and exports. Windows and macOS are the intended client platforms. Windows, macOS and Linux are candidate server hosts, with Windows built and tested first. Platform qualification, real share permissions, independent card storage and clean-client installation require separate evidence before rollout.
+
+### Task 01 evidence — Windows development build
+
+Release branch `codex/office-release`, source revision `f510f2c`, 11 December 2026. **Pending clean-client installation.**
+
+- The Windows x64 server, desktop and NSIS installer built together. TypeScript and workspace Clippy with warnings denied passed. The two lint fixes removed redundant Windows-only attributes from the signing backend.
+- The workspace run against disposable PostgreSQL 16 passed 579 tests with zero failures and seven ignored. Four additional tests passed separately using the local ONNX model and a generated video. The remaining three cover real camera RAW, GStreamer and an ignored database documentation example.
+- The extracted server matched the release binary. It returned HTTP 200 for health, sign-in and listing shoots with disposable administrator and editor accounts on loopback. The extracted desktop differed from the build only in Tauri's expected three-byte NSIS marker.
+- To close 01, install the x64 package on a clean Windows client, launch it and record the result. The development PC already has a SKWAD profile.
 
 ### Foundation and office service
 
