@@ -378,8 +378,71 @@ pub async fn check_server_certificate(app: AppHandle, url: String) -> Result<skw
 /// that checks the server's certificate (see `relay.rs`). `None` in library
 /// mode.
 #[tauri::command]
-pub fn client_relay(app: AppHandle) -> Option<String> {
-    app.try_state::<crate::relay::RelayAddress>().map(|address| address.0.clone())
+pub async fn client_relay(app: AppHandle) -> std::result::Result<Option<String>, String> {
+    let relay = app.try_state::<crate::relay::RelayAddress>().map(|address| address.0.clone());
+    #[cfg(windows)]
+    if let Some(mode) = app.try_state::<Arc<ClientMode>>() {
+        if let Some(url) = mode.config().server_url {
+            tauri::async_runtime::spawn_blocking(move || ensure_local_server(&url))
+                .await
+                .map_err(|error| error.to_string())??;
+        }
+    }
+    Ok(relay)
+}
+
+/// Only the provisioned per-user development instance belongs to this desktop.
+#[cfg(windows)]
+fn ensure_local_server(url: &str) -> std::result::Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+
+    if !url.starts_with("http://127.0.0.1:") {
+        return Ok(());
+    }
+    let Some(local) = std::env::var_os("LOCALAPPDATA") else {
+        return Ok(());
+    };
+    let root = PathBuf::from(local).join("SKWAD Office Dev");
+    let Ok(bytes) = std::fs::read(root.join("ports.json")) else {
+        return Ok(());
+    };
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Ports {
+        server_port: u16,
+        db_port: u16,
+    }
+    let ports: Ports = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    if url.trim_end_matches('/') != format!("http://127.0.0.1:{}", ports.server_port) {
+        return Ok(());
+    }
+    // The relay checks the server API next. Avoid spawning the startup helper
+    // on a warm launch, while still recovering a stopped database.
+    let listening = |port: u16| {
+        let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_millis(300)).is_ok()
+    };
+    if listening(ports.server_port) && listening(ports.db_port) {
+        return Ok(());
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let dir = exe.parent().ok_or("Missing desktop installation folder")?;
+    let shell = PathBuf::from(std::env::var_os("SystemRoot").ok_or("Missing Windows directory")?)
+        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+    let status = Command::new(shell)
+        .args(["-NoProfile", "-NonInteractive", "-Command", include_str!("start_local.ps1")])
+        .env("SKWAD_DESKTOP_DIR", dir)
+        // Windows PowerShell must load its own DPAPI module even when the
+        // desktop was launched by PowerShell 7 with a different module path.
+        .env_remove("PSModulePath")
+        .creation_flags(0x08000000) // CREATE_NO_WINDOW
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err(format!("Local startup failed. Check postgres.log and server.err in {}", root.display()));
+    }
+    Ok(())
 }
 
 /// The webview reports the signed-in person's session token here, and
