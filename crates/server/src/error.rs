@@ -91,7 +91,7 @@ impl From<MediaError> for ApiError {
 impl From<JailError> for ApiError {
     fn from(e: JailError) -> Self {
         match e {
-            JailError::NoRoots => Self::bad_request(e.to_string()),
+            JailError::NoRoots | JailError::NoOutputRoots => Self::bad_request(e.to_string()),
             JailError::Unreadable(_) => Self::not_found(e.to_string()),
             // The same message whether the path exists or not: a 403 that
             // distinguishes them is a probe for what is on the disk.

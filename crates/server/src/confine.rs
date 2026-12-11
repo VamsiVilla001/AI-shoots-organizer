@@ -9,7 +9,7 @@
 //! * a path to **read** (a shoot's source, reference photos, a roster file)
 //!   must exist and sit inside [`ServerConfig::read_reach`], the media roots;
 //! * a path to **write** (an export or a published catalogue) must sit
-//!   inside [`ServerConfig::write_reach`], the output roots or else the media
+//!   inside [`ServerConfig::write_reach`], the output roots; never the media
 //!   roots. It does not have to exist yet.
 //!
 //! `..`, symlinks and absolute paths elsewhere fail closed, and an accepted
@@ -34,7 +34,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::catalogues::INBOX;
-use crate::config::{resolve_new_within_roots, resolve_within_roots, JailError, Reach};
+use crate::config::{resolve_within_roots, JailError, Reach};
 
 /// Commands that read from a path the caller names, and the JSON arguments
 /// (camelCase, as they arrive) that hold those paths. An argument may be one
@@ -86,12 +86,12 @@ pub fn confine_arguments(
         }
     }
     if let Some((_, names)) = WRITES.iter().find(|(name, _)| *name == command) {
-        if let Some(roots) = roots_of(write) {
+        if roots_of(write).is_some() {
             each_path(args, names, |path| {
                 if path.trim().is_empty() {
                     return Ok(path.to_owned());
                 }
-                Ok(resolve_new_within_roots(Path::new(path), &roots)?
+                Ok(write.resolve_new(Path::new(path))?
                     .to_string_lossy()
                     .into_owned())
             })?;
@@ -102,11 +102,11 @@ pub fn confine_arguments(
 
 /// The folders a reach allows, or `None` when it allows everything. A reach
 /// of nowhere is an empty list, which refuses every path.
-fn roots_of(reach: &Reach) -> Option<Vec<PathBuf>> {
+pub(crate) fn roots_of(reach: &Reach) -> Option<Vec<PathBuf>> {
     match reach {
         Reach::Anywhere => None,
         Reach::Within(roots) => Some(roots.clone()),
-        Reach::Nowhere => Some(Vec::new()),
+        Reach::Nowhere | Reach::NoOutputRoots => Some(Vec::new()),
     }
 }
 
@@ -313,12 +313,13 @@ mod tests {
     }
 
     #[test]
-    fn without_output_roots_an_export_is_held_to_the_media_roots() {
+    fn without_output_roots_an_export_is_refused_even_into_a_media_root() {
         let f = folders();
-        let mut args = json!({ "shootId": 1, "destination": text(&f.root.join("exported")), "options": {} });
-        confine(&f, "start_export", &mut args, f.media_only()).unwrap();
-        let mut args = json!({ "shootId": 1, "destination": text(&f.output.join("exported")), "options": {} });
-        assert!(confine(&f, "start_export", &mut args, f.media_only()).is_err());
+        let reach = (Reach::Within(vec![f.root.clone()]), Reach::NoOutputRoots);
+        for destination in [f.root.join("exported"), f.output.join("exported")] {
+            let mut args = json!({ "shootId": 1, "destination": text(&destination), "options": {} });
+            assert!(confine(&f, "start_export", &mut args, reach.clone()).is_err());
+        }
     }
 
     #[test]

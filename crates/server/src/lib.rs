@@ -139,10 +139,16 @@ pub fn boot_with(config: ServerConfig, paths: AppPaths, db: Database) -> anyhow:
     // A seeded shared password is a defensible testing posture for a local app
     // and not for a service listening on the LAN.
     core.set_enforce_password_change(true);
+    // Checked again by the export itself as each path is used.
+    core.set_export_confinement(
+        confine::roots_of(&config.read_reach()),
+        confine::roots_of(&config.write_reach()),
+    );
     api::catalogue::ensure_local_auth(&core);
 
     match config.read_reach() {
-        config::Reach::Within(_) => {}
+        // Only the write reach can lack output roots.
+        config::Reach::Within(_) | config::Reach::NoOutputRoots => {}
         config::Reach::Anywhere => tracing::warn!(
             "no SKWAD_SERVER_MEDIA_ROOTS configured: signed-in users can browse, index, read from and \
              export to any folder this machine can reach. That is allowed because this server only \
@@ -155,6 +161,12 @@ pub fn boot_with(config: ServerConfig, paths: AppPaths, db: Database) -> anyhow:
              folders shoots live under.",
             config.bind
         ),
+    }
+    if config.write_reach() == config::Reach::NoOutputRoots {
+        tracing::warn!(
+            "no SKWAD_SERVER_OUTPUT_ROOTS configured: exports are refused until it is set to a folder \
+             separate from the media roots."
+        );
     }
 
     let auth_dir = core.paths.root.join("auth");
@@ -416,7 +428,7 @@ async fn invoke(
         }
         "sign_out_skwad" | "clear_authenticated_session" => {
             if let Some(session) = &session {
-                state.sessions.revoke(&session.token);
+                state.sessions.end(session);
             }
             response_headers.push((header::SET_COOKIE, auth::clear_cookie()));
         }

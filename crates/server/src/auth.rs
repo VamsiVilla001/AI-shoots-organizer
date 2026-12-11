@@ -15,7 +15,8 @@
 //!   (the desktop client's webview), where a cookie is never sent.
 //!
 //! Sessions are kept in memory and mirrored to `auth/sessions.json` so a
-//! restart does not sign everybody out.
+//! restart does not sign everybody out. Both hold a BLAKE3 digest of each
+//! token, never the token, so the file cannot be used to act as anyone.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -34,6 +35,9 @@ pub const SESSION_HEADER: &str = "x-skwad-session-token";
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionRecord {
+    /// The token itself only in what [`SessionStore::create`] returns, to be
+    /// handed to the client once. Every stored copy, and what
+    /// [`SessionStore::resolve`] returns, carries its digest.
     pub token: String,
     pub account_id: String,
     pub email: String,
@@ -56,6 +60,13 @@ fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+/// Marks a stored digest, so a file written before digests is recognised.
+const DIGEST_PREFIX: &str = "b3:";
+
+fn digest(token: &str) -> String {
+    format!("{DIGEST_PREFIX}{}", blake3::hash(token.as_bytes()).to_hex())
+}
+
 fn new_token() -> String {
     // Two v4 UUIDs: 256 bits of operating-system randomness, hex.
     format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple())
@@ -70,16 +81,31 @@ pub struct SessionStore {
 impl SessionStore {
     pub fn open(auth_dir: &Path, ttl: Duration) -> Self {
         let path = auth_dir.join("sessions.json");
+        let mut converted = false;
         let sessions: HashMap<String, SessionRecord> = std::fs::read(&path)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Vec<SessionRecord>>(&bytes).ok())
-            .map(|list| list.into_iter().map(|s| (s.token.clone(), s)).collect())
+            .map(|list| {
+                list.into_iter()
+                    .map(|mut s| {
+                        // Written by an older build, which kept the token itself.
+                        if !s.token.starts_with(DIGEST_PREFIX) {
+                            s.token = digest(&s.token);
+                            converted = true;
+                        }
+                        (s.token.clone(), s)
+                    })
+                    .collect()
+            })
             .unwrap_or_default();
         let store = Self {
             sessions: Mutex::new(sessions),
             path,
             ttl,
         };
+        if converted {
+            store.persist(&store.sessions.lock());
+        }
         store.sweep();
         store
     }
@@ -120,8 +146,12 @@ impl SessionStore {
             created_at: now,
             last_seen: now,
         };
+        let stored = SessionRecord {
+            token: digest(&record.token),
+            ..record.clone()
+        };
         let mut sessions = self.sessions.lock();
-        sessions.insert(record.token.clone(), record.clone());
+        sessions.insert(stored.token.clone(), stored);
         self.persist(&sessions);
         record
     }
@@ -130,9 +160,10 @@ impl SessionStore {
     pub fn resolve(&self, token: &str) -> Option<SessionRecord> {
         let mut sessions = self.sessions.lock();
         let cutoff = now_secs().saturating_sub(self.ttl.as_secs());
-        let record = sessions.get_mut(token)?;
+        let key = digest(token);
+        let record = sessions.get_mut(&key)?;
         if record.last_seen < cutoff {
-            sessions.remove(token);
+            sessions.remove(&key);
             self.persist(&sessions);
             return None;
         }
@@ -149,8 +180,17 @@ impl SessionStore {
     }
 
     pub fn revoke(&self, token: &str) {
+        self.remove(&digest(token));
+    }
+
+    /// Ends a session found by [`Self::resolve`], which carries the digest.
+    pub fn end(&self, session: &SessionRecord) {
+        self.remove(&session.token);
+    }
+
+    fn remove(&self, key: &str) {
         let mut sessions = self.sessions.lock();
-        if sessions.remove(token).is_some() {
+        if sessions.remove(key).is_some() {
             self.persist(&sessions);
         }
     }
@@ -288,6 +328,43 @@ mod tests {
         reopened.revoke(&record.token);
         assert!(reopened.resolve(&record.token).is_none());
         assert_eq!(SessionStore::open(dir.path(), Duration::from_secs(3600)).count(), 0);
+    }
+
+    /// Task 04: the session file holds a digest of each token, never the
+    /// token, so reading it does not let anyone act as the people in it.
+    #[test]
+    fn the_session_file_never_holds_a_usable_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SessionStore::open(dir.path(), Duration::from_secs(3600));
+        let record = store.create(user("a@example.com"));
+        let file = std::fs::read_to_string(dir.path().join("sessions.json")).unwrap();
+        assert!(!file.contains(&record.token), "{file}");
+
+        let reopened = SessionStore::open(dir.path(), Duration::from_secs(3600));
+        let resolved = reopened.resolve(&record.token).expect("a restart keeps people signed in");
+        assert_ne!(resolved.token, record.token, "a resolved session carries only the digest");
+        assert!(reopened.resolve(&resolved.token).is_none(), "the digest is not itself a token");
+
+        reopened.end(&resolved);
+        let after_restart = SessionStore::open(dir.path(), Duration::from_secs(3600));
+        assert!(after_restart.resolve(&record.token).is_none(), "signed out stays signed out after a restart");
+    }
+
+    /// Sessions written before digests were kept are converted on start, so
+    /// nobody is signed out and the file stops holding tokens.
+    #[test]
+    fn a_session_file_from_an_older_build_is_converted() {
+        let dir = tempfile::tempdir().unwrap();
+        let token = "ab".repeat(32);
+        let now = now_secs();
+        let legacy = serde_json::json!([{ "token": token, "accountId": "acct", "email": "a@example.com",
+                                          "displayName": "Person", "createdAt": now, "lastSeen": now }]);
+        std::fs::write(dir.path().join("sessions.json"), legacy.to_string()).unwrap();
+
+        let store = SessionStore::open(dir.path(), Duration::from_secs(3600));
+        assert_eq!(store.resolve(&token).unwrap().email, "a@example.com");
+        let file = std::fs::read_to_string(dir.path().join("sessions.json")).unwrap();
+        assert!(!file.contains(&token), "{file}");
     }
 
     #[test]

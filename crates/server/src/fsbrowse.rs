@@ -74,8 +74,8 @@ pub struct RootsQuery {
 }
 
 /// A folder to read from (a shoot's source: the media roots), or one an
-/// export is written to (the output roots, or the media roots when there are
-/// none). The same rules the commands themselves follow, so the picker never
+/// export is written to (the output roots; none when only media roots are
+/// set). The same rules the commands themselves follow, so the picker never
 /// offers a folder the command would refuse, or refuses one it would accept.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -105,6 +105,7 @@ pub async fn roots(
             Reach::Within(roots) => roots,
             Reach::Anywhere => machine_drives(),
             Reach::Nowhere => return Err(JailError::NoRoots.into()),
+            Reach::NoOutputRoots => return Err(JailError::NoOutputRoots.into()),
         };
         Ok(roots
             .iter()

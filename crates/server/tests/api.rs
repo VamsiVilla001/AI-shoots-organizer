@@ -1091,6 +1091,57 @@ async fn an_export_cannot_be_written_outside_the_output_roots() {
     assert_eq!(allowed.status(), StatusCode::OK, "{}", body_json(allowed).await);
 }
 
+/// Task 05: with media roots but no output root, there is nowhere an export
+/// may go. It is refused before anything is written, even into a media root.
+#[tokio::test]
+async fn without_an_output_root_an_export_is_refused_before_writing() {
+    let h = harness();
+    add_user(&h, "editor@example.com", "correct horse battery", skwad_app_core::api::UserRole::Member);
+    let token = token_for(&h, "editor@example.com", "correct horse battery").await;
+
+    let source = h.media_root().join("shoots").join("day-1");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(source.join("a.jpg"), b"x").unwrap();
+    let made = h
+        .app
+        .clone()
+        .oneshot(invoke(
+            "create_shoot",
+            serde_json::json!({ "name": "Day 1", "sourcePath": source.to_string_lossy() }),
+            Some(&token),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(made.status(), StatusCode::OK);
+    let shoot_id = body_json(made).await["id"].as_i64().unwrap();
+
+    let destination = h.media_root().join("exported");
+    for command in ["preview_export", "start_export"] {
+        let response = h
+            .app
+            .clone()
+            .oneshot(invoke(
+                command,
+                serde_json::json!({ "shootId": shoot_id, "destination": destination.to_string_lossy(), "options": export_options() }),
+                Some(&token),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{command}");
+        let message = body_json(response).await.to_string();
+        assert!(message.contains("SKWAD_SERVER_OUTPUT_ROOTS"), "{message}");
+    }
+    assert!(!destination.exists(), "a refused export wrote something");
+
+    let pickable = h
+        .app
+        .clone()
+        .oneshot(get("/api/fs/roots?purpose=output", &token))
+        .await
+        .unwrap();
+    assert_ne!(pickable.status(), StatusCode::OK, "the picker offers no output folder");
+}
+
 /// The per-account limit stops many guesses at one account. This stops a few
 /// guesses at each of many accounts from one place.
 #[tokio::test]

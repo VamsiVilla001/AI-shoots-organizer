@@ -179,7 +179,7 @@ stable file index, so the path check stands alone there, as it always has on the
 desktop.
 
 On top of that the server confines destinations to `SKWAD_SERVER_OUTPUT_ROOTS`
-(falling back to the media roots), in `confine.rs`, for `preview_export`,
+(refusing every export when only media roots are set), in `confine.rs`, for `preview_export`,
 `start_export` and `publish_skwad` (a blank destination there still means the
 library's own outbox). A destination may not exist yet: the nearest folder that
 does is canonicalised and must lie inside a root, and what is still to be created
@@ -188,6 +188,13 @@ desktop app, where a native picker chose the folder — any path is allowed and 
 engine's own guard is the only check, which is exactly the desktop's position. A
 server that listens on the network with neither configured refuses every
 destination.
+
+The export repeats the check as it works (`execute_within` in the export
+engine). Each original is resolved through any links and must lie inside the
+media roots before it is read. Each folder below the destination is created one
+level at a time and checked before anything goes inside it. A file already in
+place that is a link is not written through. A folder swapped for a link after
+the request was checked is refused before anything lands where the link points.
 
 ### Auth
 

@@ -96,6 +96,9 @@ pub struct AppState {
     /// the testing posture it always had — and turned on by the server, where
     /// a seeded shared password on a LAN listener would be a security bug.
     enforce_password_change: AtomicBool,
+    /// The folders an export may read from and write into. Unconfined for a
+    /// local app; the server sets its media and output roots.
+    export_confinement: RwLock<skwad_export_engine::Confinement>,
     /// Wrong-password counter for sign-in, per account.
     pub sign_in_limiter: AttemptLimiter,
     scheduler: Mutex<Scheduler>,
@@ -149,6 +152,7 @@ impl AppState {
             blockages: Mutex::new(HashMap::new()),
             paused: AtomicBool::new(false),
             enforce_password_change: AtomicBool::new(false),
+            export_confinement: RwLock::new(skwad_export_engine::Confinement::default()),
             sign_in_limiter: AttemptLimiter::new(Policy::SIGN_IN),
             scheduler: Mutex::new(Scheduler::default()),
             shutdown: Arc::new(AtomicBool::new(false)),
@@ -237,6 +241,15 @@ impl AppState {
 
     pub fn set_enforce_password_change(&self, enforce: bool) {
         self.enforce_password_change.store(enforce, Ordering::Relaxed);
+    }
+
+    /// `None` allows anywhere; an empty list allows nowhere.
+    pub fn set_export_confinement(&self, read: Option<Vec<PathBuf>>, write: Option<Vec<PathBuf>>) {
+        *self.export_confinement.write() = skwad_export_engine::Confinement { read, write };
+    }
+
+    pub fn export_confinement(&self) -> skwad_export_engine::Confinement {
+        self.export_confinement.read().clone()
     }
 
     pub fn set_paused(&self, paused: bool) {

@@ -37,7 +37,7 @@ pub struct ServerConfig {
     /// that listens on the network: see [`ServerConfig::read_reach`].
     pub media_roots: Vec<PathBuf>,
     /// Directories exports and published catalogues may be written under.
-    /// Empty falls back to the media roots: see [`ServerConfig::write_reach`].
+    /// Empty with media roots set means exports are refused: see [`ServerConfig::write_reach`].
     pub output_roots: Vec<PathBuf>,
     /// PEM certificate and key. Both or neither.
     pub tls_cert: Option<PathBuf>,
@@ -324,6 +324,8 @@ pub enum Reach {
     /// Nowhere: the server listens on the network and nobody has said which
     /// folders it may open.
     Nowhere,
+    /// Nowhere to write: media roots are set but no separate output root.
+    NoOutputRoots,
 }
 
 impl Reach {
@@ -335,6 +337,7 @@ impl Reach {
                 .map_err(|_| JailError::Unreadable(requested.display().to_string())),
             Reach::Within(roots) => resolve_within_roots(requested, roots),
             Reach::Nowhere => Err(JailError::NoRoots),
+            Reach::NoOutputRoots => Err(JailError::NoOutputRoots),
         }
     }
 
@@ -344,6 +347,7 @@ impl Reach {
             Reach::Anywhere => Ok(requested.to_path_buf()),
             Reach::Within(roots) => resolve_new_within_roots(requested, roots),
             Reach::Nowhere => Err(JailError::NoRoots),
+            Reach::NoOutputRoots => Err(JailError::NoOutputRoots),
         }
     }
 }
@@ -363,10 +367,13 @@ impl ServerConfig {
     }
 
     /// Where exports and published catalogues may be written: the output
-    /// roots, or the media roots when there are none.
+    /// roots. With media roots but no output root, nowhere: originals are
+    /// never a place to write. With neither, the same as [`Self::read_reach`].
     pub fn write_reach(&self) -> Reach {
         if !self.output_roots.is_empty() {
             Reach::Within(self.output_roots.clone())
+        } else if !self.media_roots.is_empty() {
+            Reach::NoOutputRoots
         } else {
             self.read_reach()
         }
@@ -377,6 +384,7 @@ impl ServerConfig {
 #[derive(Debug)]
 pub enum JailError {
     NoRoots,
+    NoOutputRoots,
     Unreadable(String),
     Outside(String),
 }
@@ -388,6 +396,11 @@ impl std::fmt::Display for JailError {
                 f,
                 "this server has no media roots, so it will not open folders for clients; \
                  whoever runs it must set SKWAD_SERVER_MEDIA_ROOTS"
+            ),
+            JailError::NoOutputRoots => write!(
+                f,
+                "this server has no output folder, so it will not write exports; whoever runs it \
+                 must set SKWAD_SERVER_OUTPUT_ROOTS to a folder separate from the media roots"
             ),
             JailError::Unreadable(p) => write!(f, "{p} cannot be read"),
             JailError::Outside(p) => write!(f, "{p} is outside the folders this server may use"),
@@ -560,8 +573,8 @@ mod tests {
                 ..Default::default()
             };
             assert_eq!(only_media.read_reach(), Reach::Within(vec![media.path().to_path_buf()]));
-            // No output roots: writes fall back to the media roots.
-            assert_eq!(only_media.write_reach(), only_media.read_reach());
+            // No output roots: the media roots are for reading, so exports go nowhere.
+            assert_eq!(only_media.write_reach(), Reach::NoOutputRoots);
 
             let both = ServerConfig {
                 output_roots: vec![output.path().to_path_buf()],

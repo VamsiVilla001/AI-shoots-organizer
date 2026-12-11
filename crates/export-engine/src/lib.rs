@@ -24,6 +24,10 @@ pub enum ExportError {
     Io { path: String, message: String },
     #[error("export was cancelled")]
     Cancelled,
+    /// A path, as it resolves at the moment it is used, lies outside the
+    /// folders this export may read or write.
+    #[error("{0} is outside the folders this export may use")]
+    Outside(String),
 }
 
 pub type Result<T> = std::result::Result<T, ExportError>;
@@ -243,6 +247,77 @@ pub struct ExportProgress {
     pub bytes_done: u64,
 }
 
+/// The folders an export may read originals from and write into. `None`
+/// allows anywhere; an empty list allows nowhere.
+///
+/// The server checks the destination when an export is asked for. These are
+/// checked again as each path is used, so a folder swapped for a link
+/// between that check and the write cannot carry the export outside.
+#[derive(Debug, Clone, Default)]
+pub struct Confinement {
+    pub read: Option<Vec<PathBuf>>,
+    pub write: Option<Vec<PathBuf>>,
+}
+
+/// Roots in their resolved form, ready to compare with resolved paths.
+struct Roots(Option<Vec<PathBuf>>);
+
+impl Roots {
+    fn resolve(roots: &Option<Vec<PathBuf>>) -> Self {
+        Self(
+            roots
+                .as_ref()
+                .map(|list| list.iter().filter_map(|r| std::fs::canonicalize(r).ok()).collect()),
+        )
+    }
+
+    /// `path` must exist. It is resolved through every link it passes.
+    fn check(&self, path: &Path) -> Result<()> {
+        let Some(roots) = &self.0 else {
+            return Ok(());
+        };
+        let resolved = std::fs::canonicalize(path).map_err(|e| ExportError::Io {
+            path: path.display().to_string(),
+            message: e.to_string(),
+        })?;
+        if roots.iter().any(|root| resolved.starts_with(root)) {
+            Ok(())
+        } else {
+            Err(ExportError::Outside(path.display().to_string()))
+        }
+    }
+
+    /// Creates `folder` below `base` one level at a time, checking each level
+    /// before anything is created inside it, so a link part-way down is
+    /// refused before a folder is made wherever it points.
+    fn create_folders(&self, base: &Path, folder: &Path) -> Result<()> {
+        let io = |path: &Path, e: std::io::Error| ExportError::Io {
+            path: path.display().to_string(),
+            message: e.to_string(),
+        };
+        if self.0.is_none() {
+            return std::fs::create_dir_all(folder).map_err(|e| io(folder, e));
+        }
+        let mut current = base.to_path_buf();
+        for part in folder.strip_prefix(base).unwrap_or(folder).components() {
+            current.push(part);
+            if !current.is_dir() {
+                match std::fs::create_dir(&current) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(e) => return Err(io(&current, e)),
+                }
+            }
+            self.check(&current)?;
+        }
+        Ok(())
+    }
+
+    fn allows_nothing(&self) -> bool {
+        matches!(&self.0, Some(roots) if roots.is_empty())
+    }
+}
+
 /// Executes a plan, writing either native shortcuts or real copies depending
 /// on `options.delivery`.
 ///
@@ -252,11 +327,32 @@ pub fn execute(
     plan: &ExportPlan,
     destination: &Path,
     options: &ExportOptions,
+    should_continue: impl FnMut() -> bool,
+    on_progress: impl FnMut(ExportProgress),
+) -> Result<ExportProgress> {
+    execute_within(plan, destination, options, &Confinement::default(), should_continue, on_progress)
+}
+
+/// [`execute`], checking every original against `confinement.read` before it
+/// is read and every folder against `confinement.write` before anything is
+/// written into it.
+pub fn execute_within(
+    plan: &ExportPlan,
+    destination: &Path,
+    options: &ExportOptions,
+    confinement: &Confinement,
     mut should_continue: impl FnMut() -> bool,
     mut on_progress: impl FnMut(ExportProgress),
 ) -> Result<ExportProgress> {
+    let read = Roots::resolve(&confinement.read);
+    let write = Roots::resolve(&confinement.write);
+    if write.allows_nothing() {
+        return Err(ExportError::Outside(destination.display().to_string()));
+    }
+
     std::fs::create_dir_all(destination)
         .map_err(|e| ExportError::Destination(format!("{}: {e}", destination.display())))?;
+    write.check(destination)?;
 
     let mut progress = ExportProgress::default();
 
@@ -271,11 +367,9 @@ pub fn execute(
             ExportDelivery::Copy => logical,
         };
         if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| ExportError::Io {
-                path: parent.display().to_string(),
-                message: e.to_string(),
-            })?;
+            write.create_folders(destination, parent)?;
         }
+        read.check(&item.source)?;
 
         let final_target = match (target.exists(), options.existing) {
             (true, ExistingFilePolicy::Skip) => {
@@ -286,6 +380,11 @@ pub fn execute(
             (true, ExistingFilePolicy::Rename) => next_free_name(&target),
             _ => target,
         };
+        // An existing file is overwritten in place; a link there would carry
+        // the write to wherever it points.
+        if confinement.write.is_some() && final_target.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(ExportError::Outside(final_target.display().to_string()));
+        }
 
         match options.delivery {
             ExportDelivery::Shortcut => create_native_shortcut(&item.source, &final_target)?,
@@ -710,6 +809,115 @@ mod tests {
             delivery: ExportDelivery::Copy,
             ..Default::default()
         }
+    }
+
+    /// Points `link` at the folder `target`: a junction on Windows, which
+    /// needs no privilege, and a symbolic link elsewhere.
+    fn link_folder(link: &Path, target: &Path) {
+        #[cfg(windows)]
+        {
+            let status = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .stdout(std::process::Stdio::null())
+                .status()
+                .unwrap();
+            assert!(status.success(), "mklink /J failed");
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+    }
+
+    /// Task 05: the destination was checked when the export was asked for,
+    /// but a folder inside it is swapped for a link to somewhere else before
+    /// the files are written. The check at the moment of writing refuses it.
+    #[test]
+    fn a_folder_swapped_for_a_link_outside_the_output_roots_is_not_written_through() {
+        let source_dir = tempfile::tempdir().unwrap();
+        let output = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let (source_file, plan) = single_file_plan(source_dir.path(), b"original bytes");
+        link_folder(&output.path().join("Jonathan"), outside.path());
+
+        let confinement = Confinement {
+            read: Some(vec![source_dir.path().to_path_buf()]),
+            write: Some(vec![output.path().to_path_buf()]),
+        };
+        let result = execute_within(&plan, output.path(), &copy_options(), &confinement, || true, |_| {});
+
+        assert!(matches!(result, Err(ExportError::Outside(_))), "{result:?}");
+        assert_eq!(
+            std::fs::read_dir(outside.path()).unwrap().count(),
+            0,
+            "nothing was written outside the output roots"
+        );
+        assert_eq!(std::fs::read(&source_file).unwrap(), b"original bytes");
+    }
+
+    /// Task 05: a source folder swapped for a link to a private folder. The
+    /// file the export would read is checked against the media roots first.
+    #[test]
+    fn a_source_reached_through_a_link_outside_the_media_roots_is_not_read() {
+        let media = tempfile::tempdir().unwrap();
+        let private = tempfile::tempdir().unwrap();
+        let output = tempfile::tempdir().unwrap();
+        std::fs::write(private.path().join("IMG_0231.JPG"), b"private bytes").unwrap();
+        link_folder(&media.path().join("day-1"), private.path());
+        let plan = ExportPlan {
+            items: vec![ExportItem {
+                source: media.path().join("day-1").join("IMG_0231.JPG"),
+                relative: PathBuf::from("Jonathan").join("IMG_0231.JPG"),
+                size: 13,
+            }],
+            folders: vec!["Jonathan".into()],
+        };
+
+        let confinement = Confinement {
+            read: Some(vec![media.path().to_path_buf()]),
+            write: Some(vec![output.path().to_path_buf()]),
+        };
+        let result = execute_within(&plan, output.path(), &copy_options(), &confinement, || true, |_| {});
+
+        assert!(matches!(result, Err(ExportError::Outside(_))), "{result:?}");
+        assert!(!output.path().join("Jonathan").join("IMG_0231.JPG").exists());
+    }
+
+    /// With no output root at all, nothing is written, not even the folder.
+    #[test]
+    fn an_export_with_no_output_root_writes_nothing() {
+        let source_dir = tempfile::tempdir().unwrap();
+        let output = tempfile::tempdir().unwrap();
+        let (_source_file, plan) = single_file_plan(source_dir.path(), b"original bytes");
+        let destination = output.path().join("sorted");
+
+        let confinement = Confinement {
+            read: None,
+            write: Some(Vec::new()),
+        };
+        let result = execute_within(&plan, &destination, &copy_options(), &confinement, || true, |_| {});
+
+        assert!(matches!(result, Err(ExportError::Outside(_))), "{result:?}");
+        assert!(!destination.exists());
+    }
+
+    /// Inside the roots, a confined export behaves exactly as before.
+    #[test]
+    fn a_confined_export_inside_the_roots_is_written() {
+        let source_dir = tempfile::tempdir().unwrap();
+        let output = tempfile::tempdir().unwrap();
+        let (_source_file, plan) = single_file_plan(source_dir.path(), b"original bytes");
+        let confinement = Confinement {
+            read: Some(vec![source_dir.path().to_path_buf()]),
+            write: Some(vec![output.path().to_path_buf()]),
+        };
+        let destination = output.path().join("day-1");
+
+        let progress = execute_within(&plan, &destination, &copy_options(), &confinement, || true, |_| {}).unwrap();
+
+        assert_eq!(progress.files_done, 1);
+        let exported = destination.join("Jonathan").join("Photos").join("IMG_0231.JPG");
+        assert_eq!(std::fs::read(exported).unwrap(), b"original bytes");
     }
 
     #[test]

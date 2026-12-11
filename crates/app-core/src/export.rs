@@ -224,10 +224,12 @@ fn run(
 
     let progress_app = Arc::clone(&app);
     let progress_state = Arc::clone(&state);
-    let result = skwad_export_engine::execute(
+    let confinement = state.export_confinement();
+    let result = skwad_export_engine::execute_within(
         &plan,
         &destination,
         &options,
+        &confinement,
         || !cancel.load(std::sync::atomic::Ordering::Relaxed),
         move |progress| {
             if let Ok(mut conn) = progress_state.db.conn() {
