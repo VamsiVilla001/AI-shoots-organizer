@@ -10,6 +10,7 @@ members = [
     "crates/export-engine",
     "crates/face-detection",
     "crates/face-recognition",
+    "crates/ingest",
     "crates/media-core",
     "crates/video-analysis",
     "services/backend",
@@ -29,6 +30,7 @@ skwad-database = { path = "crates/database" }
 skwad-export-engine = { path = "crates/export-engine" }
 skwad-face-detection = { path = "crates/face-detection" }
 skwad-face-recognition = { path = "crates/face-recognition" }
+skwad-ingest = { path = "crates/ingest" }
 skwad-media-core = { path = "crates/media-core" }
 skwad-video-analysis = { path = "crates/video-analysis" }
 
@@ -60,6 +62,8 @@ opt-level = 3
 [profile.dev.package.skwad-face-detection]
 opt-level = 3
 [profile.dev.package.skwad-face-recognition]
+opt-level = 3
+[profile.dev.package.skwad-ingest]
 opt-level = 3
 [profile.dev.package.skwad-media-core]
 opt-level = 3

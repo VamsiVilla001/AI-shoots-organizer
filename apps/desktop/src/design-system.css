@@ -1,0 +1,879 @@
+/* SKWAD design system v0.73 (https://skwad-design.vercel.app), as plain CSS.
+ *
+ * The reference implementation is Tailwind v4 + shadcn. This app has no Tailwind,
+ * so this file carries the same tokens and the component rules the app uses, with
+ * the same names (`--background`, `--ember`, `--radius-lg`, `.voice-telemetry`...).
+ *
+ * Rules worth remembering (from the system's own docs):
+ * - Light is the work chrome. `.dark` is LIVE: apply it to a subtree that shows live
+ *   or full-bleed media. Raw palette tokens (`--ember`, `--ink-3`, `--live-*`) never change.
+ * - Ember is the one accent: live state, attention, the single decisive action per view.
+ * - Three voices, never mixed: display (Anybody 800, uppercase, small doses), UI (Manrope
+ *   500/700/800) and telemetry (JetBrains Mono microcaps for ids, times, counts).
+ * - Sharp: radii 1-6px, hairline borders, 4px spacing base, controls on 24/28/34/40.
+ * - Motion settles, never bounces. The live pulse is the only looping animation. */
+
+@font-face { font-family: 'Anybody'; font-style: normal; font-weight: 700; src: url('/fonts/Anybody-700.woff2') format('woff2'); font-display: swap; }
+@font-face { font-family: 'Anybody'; font-style: normal; font-weight: 800; src: url('/fonts/Anybody-800.woff2') format('woff2'); font-display: swap; }
+@font-face { font-family: 'Manrope'; font-style: normal; font-weight: 500; src: url('/fonts/Manrope-500.woff2') format('woff2'); font-display: swap; }
+@font-face { font-family: 'Manrope'; font-style: normal; font-weight: 600; src: url('/fonts/Manrope-600.woff2') format('woff2'); font-display: swap; }
+@font-face { font-family: 'Manrope'; font-style: normal; font-weight: 700; src: url('/fonts/Manrope-700.woff2') format('woff2'); font-display: swap; }
+@font-face { font-family: 'Manrope'; font-style: normal; font-weight: 800; src: url('/fonts/Manrope-800.woff2') format('woff2'); font-display: swap; }
+@font-face { font-family: 'JetBrains Mono'; font-style: normal; font-weight: 500; src: url('/fonts/JetBrainsMono-500.woff2') format('woff2'); font-display: swap; }
+@font-face { font-family: 'JetBrains Mono'; font-style: normal; font-weight: 600; src: url('/fonts/JetBrainsMono-600.woff2') format('woff2'); font-display: swap; }
+
+/* ---- tokens: work chrome (light) ------------------------------------ */
+
+:root {
+  /* shadcn semantic names over the SKWAD palette */
+  --background: #f4f2ee;
+  --foreground: #1d1b17;
+  --card: #fffefc;
+  --card-foreground: #1d1b17;
+  --popover: #fffefc;
+  --popover-foreground: #1d1b17;
+  --primary: #1d1b17;
+  --primary-foreground: #f4f2ee;
+  --secondary: #ece8e1;
+  --secondary-foreground: #1d1b17;
+  --muted: #ece8e1;
+  --muted-foreground: #716c63;
+  --accent: #f7e9dc;
+  --accent-foreground: #a84b10;
+  --destructive: #b3362c;
+  --destructive-foreground: #fff;
+  --border: #e3dfd7;
+  --input: #d9d4cb;
+  --ring: #d95f18;
+  --chart-1: #d95f18;
+  --chart-2: #6e6759;
+  --chart-3: #4e8a80;
+  --chart-4: #8a6e93;
+  --chart-5: #b8a04a;
+  --sidebar: #f4f2ee;
+  --sidebar-foreground: #1d1b17;
+  --sidebar-accent: #ece8e1;
+  --sidebar-accent-foreground: #1d1b17;
+  --sidebar-border: #e3dfd7;
+
+  /* raw palette: constant across modes */
+  --canvas: #f4f2ee;
+  --surface: #fffefc;
+  --surface-2: #ece8e1;
+  --surface-3: #e5e0d6;
+  --border-strong: #d9d4cb;
+  --border-subtle: #ece8e1;
+  --ink: #1d1b17;
+  --ink-2: #403c35;
+  --ink-3: #716c63;
+  --ink-4: #a29c91;
+  --ember: #d95f18;
+  --ember-deep: #a84b10;
+  --ember-bright: #f58138;
+  --ember-tint: #f7e9dc;
+  --ember-tint-border: #edd6c0;
+  --live-bg: #131210;
+  --live-surface: #1b1916;
+  --live-surface-2: #24211c;
+  --live-border: #34312a;
+  --live-ink: #f2f0eb;
+  --live-ink-3: #95908a;
+  --live-ink-4: #615d55;
+  --ok: #2e7d5b;
+  --ok-deep: #245c45;
+  --ok-tint: #e3efe8;
+  --warn: #b98216;
+  --warn-deep: #8f6410;
+  --warn-tint: #f6ecd7;
+  --danger: #b3362c;
+  --danger-deep: #8e2a22;
+  --danger-tint: #f5e2df;
+  --viz-grid: #e3dfd7;
+
+  /* The reference uses opacity modifiers (`ring/50`, `border-ok/20`...). The app
+   * also targets older WebKit, which has no color-mix(), so they are spelled out. */
+  --ring-soft: rgb(217 95 24 / 0.5);
+  --focus-ring: rgb(217 95 24 / 0.45);
+  --primary-hover: rgb(29 27 23 / 0.92);
+  --progress-track: rgb(29 27 23 / 0.2);
+  --ok-border: rgb(46 125 91 / 0.2);
+  --warn-border: rgb(185 130 22 / 0.2);
+  --danger-border: rgb(179 54 44 / 0.2);
+  --ember-wash: rgb(247 233 220 / 0.6);
+  --ember-a16: rgb(217 95 24 / 0.16);
+  --ember-a22: rgb(217 95 24 / 0.22);
+  --chart-3-a12: rgb(78 138 128 / 0.12);
+  --chart-3-a35: rgb(78 138 128 / 0.35);
+  --scrim: rgb(0 0 0 / 0.5);
+  --media-scrim: rgb(19 18 16 / 0.78);
+
+  /* type */
+  --font-display: 'Anybody', system-ui, sans-serif;
+  --font-sans: 'Manrope', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  /* shape */
+  --radius-xs: 1px;  /* tags */
+  --radius-sm: 2px;  /* buttons, inputs */
+  --radius-md: 3px;  /* panels */
+  --radius-lg: 4px;  /* cards */
+  --radius-xl: 6px;  /* dialogs */
+  --control-xs: 24px;
+  --control-sm: 28px;
+  --control-md: 34px;
+  --control-lg: 40px;
+  --sidebar-width: 236px;
+
+  /* elevation: light carries a hairline of shadow, dark carries none */
+  --shadow-card: 0 1px 2px rgb(29 27 23 / 0.05);
+  --shadow-pop: 0 4px 16px rgb(29 27 23 / 0.1), 0 1px 3px rgb(29 27 23 / 0.06);
+
+  /* motion */
+  --ease-swift: cubic-bezier(0.2, 0, 0, 1);
+  --ease-out: cubic-bezier(0, 0, 0.2, 1);
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
+  --pulse-duration: 2.4s;
+}
+
+/* ---- tokens: live (dark) ---------------------------------------------- */
+
+.dark {
+  --background: #131210;
+  --foreground: #f2f0eb;
+  --card: #1b1916;
+  --card-foreground: #f2f0eb;
+  --popover: #1b1916;
+  --popover-foreground: #f2f0eb;
+  --primary: #f2f0eb;
+  --primary-foreground: #131210;
+  --secondary: #24211c;
+  --secondary-foreground: #f2f0eb;
+  --muted: #24211c;
+  --muted-foreground: #95908a;
+  --accent: #2e211a;
+  --accent-foreground: #f58138;
+  --destructive: #c4453a;
+  --destructive-foreground: #f2f0eb;
+  --border: #34312a;
+  --input: #3e3a32;
+  --ring: #f58138;
+  --chart-1: #f58138;
+  --chart-2: #95908a;
+  --chart-3: #6fa89e;
+  --chart-4: #a98fb2;
+  --chart-5: #c9b268;
+  --sidebar: #131210;
+  --sidebar-foreground: #f2f0eb;
+  --sidebar-accent: #24211c;
+  --sidebar-accent-foreground: #f2f0eb;
+  --sidebar-border: #34312a;
+  --viz-grid: #34312a;
+
+  --ring-soft: rgb(245 129 56 / 0.5);
+  --focus-ring: rgb(245 129 56 / 0.45);
+  --primary-hover: rgb(242 240 235 / 0.92);
+  --progress-track: rgb(242 240 235 / 0.2);
+  --ember-wash: #2e211a;
+
+  --shadow-card: 0 0 0 0 transparent;
+  --shadow-pop: 0 0 0 0 transparent;
+
+  color: var(--foreground);
+  color-scheme: dark;
+}
+
+/* ---- base ------------------------------------------------------------ */
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  overflow: hidden;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Voices. Display: event names and hero titles only. Telemetry: ids, times,
+ * counts, provenance and section microcaps. */
+.voice-display {
+  font-family: var(--font-display);
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.voice-telemetry {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.mono,
+.tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.mono {
+  font-size: 12px;
+}
+
+h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  line-height: 1.1;
+  text-transform: uppercase;
+}
+
+h2 {
+  margin: 0 0 10px;
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+/* ---- button ------------------------------------------------------------
+ * Unclassed = outline (the routine control); .primary = ink (routine filled);
+ * .accent = ember, the one decisive action of a view; .secondary; .ghost; .link;
+ * .danger = destructive text, for actions confirmed elsewhere. Press darkens,
+ * the geometry holds. */
+
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: var(--control-md);
+  padding: 0 16px;
+  color: inherit;
+  background: var(--card);
+  border: 1px solid var(--input);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-swift), border-color var(--duration-fast) var(--ease-swift), color var(--duration-fast) var(--ease-swift);
+}
+
+button:hover:not(:disabled) {
+  background: var(--secondary);
+}
+
+button:active:not(:disabled) {
+  background: var(--surface-3);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+button.primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
+}
+
+button.primary:hover:not(:disabled) {
+  background: var(--primary-hover);
+  border-color: transparent;
+}
+
+button.primary:active:not(:disabled) {
+  background: var(--primary);
+}
+
+button.accent {
+  background: var(--ember);
+  border-color: var(--ember);
+  color: #fff;
+}
+
+button.accent:hover:not(:disabled),
+button.accent:active:not(:disabled) {
+  background: var(--ember-deep);
+  border-color: var(--ember-deep);
+}
+
+.dark button.accent {
+  background: var(--ember-bright);
+  border-color: var(--ember-bright);
+  color: var(--live-bg);
+}
+
+.dark button.accent:hover:not(:disabled) {
+  background: var(--ember);
+  border-color: var(--ember);
+}
+
+button.secondary {
+  background: var(--secondary);
+  border-color: var(--secondary);
+  color: var(--secondary-foreground);
+}
+
+button.secondary:hover:not(:disabled) {
+  background: var(--surface-3);
+  border-color: var(--surface-3);
+}
+
+button.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted-foreground);
+}
+
+button.ghost:hover:not(:disabled) {
+  background: var(--secondary);
+  color: var(--foreground);
+}
+
+button.link {
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+  border-color: transparent;
+  color: var(--primary);
+  text-underline-offset: 4px;
+}
+
+button.link:hover:not(:disabled) {
+  background: transparent;
+  text-decoration: underline;
+}
+
+button.danger {
+  border-color: var(--danger-border);
+  color: var(--destructive);
+}
+
+button.danger:hover:not(:disabled) {
+  background: var(--danger-tint);
+  border-color: var(--destructive);
+}
+
+.dark button.danger:hover:not(:disabled) {
+  background: rgb(196 69 58 / 0.15);
+}
+
+button.small {
+  min-height: var(--control-sm);
+  gap: 6px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
+button.xs {
+  min-height: var(--control-xs);
+  gap: 4px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+button.large {
+  min-height: var(--control-lg);
+  padding: 0 24px;
+}
+
+.dark button:not(.primary):not(.accent):not(.secondary):not(.ghost):not(.link) {
+  background: transparent;
+}
+
+.dark button:not(.primary):not(.accent):not(.ghost):not(.link):hover:not(:disabled) {
+  background: var(--secondary);
+}
+
+/* ---- focus: one visible ring everywhere --------------------------------- */
+
+button:focus-visible,
+summary:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+/* ---- fields --------------------------------------------------------------- */
+
+input,
+select,
+textarea {
+  color: var(--foreground);
+  background: var(--card);
+  border: 1px solid var(--input);
+  border-radius: var(--radius-sm);
+  padding: 7px 10px;
+  font: inherit;
+  outline: none;
+  user-select: text;
+  transition: border-color var(--duration-fast) var(--ease-swift), box-shadow var(--duration-fast) var(--ease-swift);
+}
+
+.dark input,
+.dark select,
+.dark textarea {
+  background: rgb(62 58 50 / 0.3);
+}
+
+input:not([type='checkbox']):not([type='radio']):not([type='range']),
+select {
+  min-height: var(--control-md);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted-foreground);
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  border-color: var(--ring);
+  box-shadow: 0 0 0 3px var(--ring-soft);
+}
+
+input[aria-invalid='true'],
+select[aria-invalid='true'],
+textarea[aria-invalid='true'] {
+  border-color: var(--destructive);
+  box-shadow: 0 0 0 3px var(--danger-border);
+}
+
+input:disabled,
+select:disabled,
+textarea:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+input[type='checkbox'],
+input[type='radio'],
+input[type='range'] {
+  accent-color: var(--primary);
+}
+
+/* Field: label above the control, consequence below it. */
+label.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+}
+
+label.field > span:first-child {
+  color: var(--foreground);
+  font-weight: 700;
+}
+
+/* ---- badge: a badge states a fact, it never asks for a click ---------- */
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: fit-content;
+  flex-shrink: 0;
+  padding: 2px 8px;
+  color: var(--foreground);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  text-transform: capitalize;
+}
+
+.badge.secondary,
+.badge.paused,
+.badge.created,
+.badge.queued,
+.badge.cancelled {
+  color: var(--secondary-foreground);
+  background: var(--secondary);
+  border-color: transparent;
+}
+
+.badge.accent,
+.badge.processing,
+.badge.scanning,
+.badge.scanned,
+.badge.running {
+  color: var(--ember-deep);
+  background: var(--ember-tint);
+  border-color: var(--ember-tint-border);
+}
+
+.badge.ok,
+.badge.completed {
+  color: var(--ok-deep);
+  background: var(--ok-tint);
+  border-color: transparent;
+}
+
+.badge.warn {
+  color: var(--warn-deep);
+  background: var(--warn-tint);
+  border-color: transparent;
+}
+
+.badge.failed,
+.badge.error,
+.badge.destructive {
+  color: var(--danger-deep);
+  background: var(--danger-tint);
+  border-color: transparent;
+}
+
+/* Count beside a navigation item: mono, square, no pill. */
+.badge.count {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  color: inherit;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The mono micro-label for ids and provenance. */
+.tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  color: var(--muted-foreground);
+  background: var(--secondary);
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* ---- live badge: the only looping animation in the system ------------ */
+
+.live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  padding: 3px 8px;
+  color: #fff;
+  background: var(--ember);
+  border-radius: var(--radius-xs);
+  font-family: var(--font-display);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  line-height: 1.3;
+  text-transform: uppercase;
+}
+
+.dark .live-badge {
+  color: var(--live-bg);
+  background: var(--ember-bright);
+}
+
+.live-badge::before,
+.live-dot {
+  content: '';
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: currentColor;
+  animation: pulse-live var(--pulse-duration) ease-in-out infinite;
+}
+
+.live-dot {
+  width: 6px;
+  height: 6px;
+  background: var(--ember);
+}
+
+@keyframes pulse-live {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+/* ---- kbd: renders a key, never receives one ------------------------------ */
+
+kbd,
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  color: var(--muted-foreground);
+  background: var(--secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+/* ---- card ------------------------------------------------------------------- */
+
+.card {
+  color: var(--card-foreground);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 16px;
+  box-shadow: var(--shadow-card);
+}
+
+/* ---- alert: status carried by tint and a left rule, never exclaimed ----- */
+
+.alert {
+  padding: 12px 16px;
+  color: var(--foreground);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--ink-3);
+  border-radius: var(--radius-md);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.alert.info {
+  background: var(--ember-wash);
+  border-color: var(--ember-tint-border);
+  border-left-color: var(--ember);
+}
+
+.alert.ok {
+  background: var(--ok-tint);
+  border-color: var(--ok-border);
+  border-left-color: var(--ok);
+}
+
+.alert.warn {
+  background: var(--warn-tint);
+  border-color: var(--warn-border);
+  border-left-color: var(--warn);
+}
+
+.alert.destructive {
+  background: var(--danger-tint);
+  border-color: var(--danger-border);
+  border-left-color: var(--danger);
+}
+
+/* ---- progress: the fraction is the fact, the bar is the glance ----------- */
+
+.progress-bar {
+  height: 8px;
+  overflow: hidden;
+  background: var(--progress-track);
+  border-radius: 999px;
+}
+
+.progress-bar > div {
+  height: 100%;
+  background: var(--primary);
+  transition: width 260ms var(--ease-out);
+}
+
+/* ---- skeleton --------------------------------------------------------------- */
+
+.skeleton {
+  background: var(--accent);
+  border-radius: var(--radius-md);
+  animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+@keyframes pulse {
+  50% { opacity: 0.5; }
+}
+
+/* ---- empty: the absence stated as a fact, one way forward at most ------- */
+
+.empty-state {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 48px 24px;
+  color: var(--muted-foreground);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-lg);
+  font-size: 12.5px;
+  line-height: 1.65;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.empty-state .big,
+.empty-title {
+  color: var(--foreground);
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+}
+
+/* The brand's halftone ground: one edge only, never a second texture. */
+.halftone-fade-b::after,
+.empty-state::after {
+  content: '';
+  position: absolute;
+  inset: auto -24px -8px -24px;
+  height: 70%;
+  z-index: -1;
+  opacity: 0.7;
+  pointer-events: none;
+  background-color: var(--halftone-dot, var(--border-strong));
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpolygon points='8.20,5.06 6.62,5.81 6.62,6.62 5.81,6.62 5.06,8.20 4.94,8.20 4.19,6.62 3.38,6.62 3.38,5.81 1.80,5.06 1.80,4.94 3.38,4.19 3.38,3.38 4.19,3.38 4.94,1.80 5.06,1.80 5.81,3.38 6.62,3.38 6.62,4.19 8.20,4.94'/%3E%3Cpolygon points='18.20,15.06 16.62,15.81 16.62,16.62 15.81,16.62 15.06,18.20 14.94,18.20 14.19,16.62 13.38,16.62 13.38,15.81 11.80,15.06 11.80,14.94 13.38,14.19 13.38,13.38 14.19,13.38 14.94,11.80 15.06,11.80 15.81,13.38 16.62,13.38 16.62,14.19 18.20,14.94'/%3E%3C/svg%3E"), linear-gradient(transparent 32%, rgb(0 0 0 / 0.55) 68%, #000 100%);
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpolygon points='8.20,5.06 6.62,5.81 6.62,6.62 5.81,6.62 5.06,8.20 4.94,8.20 4.19,6.62 3.38,6.62 3.38,5.81 1.80,5.06 1.80,4.94 3.38,4.19 3.38,3.38 4.19,3.38 4.94,1.80 5.06,1.80 5.81,3.38 6.62,3.38 6.62,4.19 8.20,4.94'/%3E%3Cpolygon points='18.20,15.06 16.62,15.81 16.62,16.62 15.81,16.62 15.06,18.20 14.94,18.20 14.19,16.62 13.38,16.62 13.38,15.81 11.80,15.06 11.80,14.94 13.38,14.19 13.38,13.38 14.19,13.38 14.94,11.80 15.06,11.80 15.81,13.38 16.62,13.38 16.62,14.19 18.20,14.94'/%3E%3C/svg%3E"), linear-gradient(transparent 32%, rgb(0 0 0 / 0.55) 68%, #000 100%);
+  -webkit-mask-size: 9px 9px, 100% 100%;
+  mask-size: 9px 9px, 100% 100%;
+  -webkit-mask-repeat: repeat, no-repeat;
+  mask-repeat: repeat, no-repeat;
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+}
+
+.dark .empty-state {
+  --halftone-dot: var(--live-border);
+}
+
+/* ---- dialog: a centred stop for one decision ----------------------------- */
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--scrim);
+}
+
+.modal {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: min(480px, calc(100vw - 32px));
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
+  padding: 24px;
+  color: var(--foreground);
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-pop);
+}
+
+.modal h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.modal .buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* ---- toast: confirms what already happened, then leaves ------------------ */
+
+.notices {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 380px;
+}
+
+.notice {
+  padding: 12px 16px;
+  color: var(--popover-foreground);
+  background: var(--popover);
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--ink-3);
+  border-radius: var(--radius-lg);
+  font-size: 12.5px;
+  line-height: 1.55;
+  box-shadow: var(--shadow-pop);
+  cursor: pointer;
+}
+
+.notice.success { border-left-color: var(--ok); }
+.notice.warn { border-left-color: var(--warn); }
+.notice.error { border-left-color: var(--danger); }
+
+/* ---- scroll area: the quiet scrollbar ------------------------------------ */
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--input);
+  border: 2px solid var(--background);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ---- reduced motion ---------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

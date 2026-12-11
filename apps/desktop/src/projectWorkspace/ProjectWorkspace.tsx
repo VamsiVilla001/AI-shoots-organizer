@@ -33,7 +33,7 @@ export function ProjectWorkspace({ accountId, onClassic }: { accountId: string; 
       <Wordmark className="pw-brand" />
       <nav aria-label="Main navigation">
         <button aria-current={tab === 'collections' ? 'page' : undefined} onClick={() => setTab('collections')}><span className="nav-label"><Icon name="collections" /><span>Collections</span></span></button>
-        <button aria-current={tab === 'processing' ? 'page' : undefined} onClick={process}><span className="nav-label"><Icon name="processing" /><span>Media Processing</span></span>{running > 0 && <span className="badge">{running}</span>}</button>
+        <button aria-current={tab === 'processing' ? 'page' : undefined} onClick={process}><span className="nav-label"><Icon name="processing" /><span>Media Processing</span></span>{running > 0 && <span className="badge count">{running}</span>}</button>
         {/* Administrators manage the team's accounts; members never see this. */}
         {isAdmin && <button aria-current={tab === 'admin' ? 'page' : undefined} onClick={() => setTab('admin')}><span className="nav-label"><Icon name="admin" /><span>Admin</span></span></button>}
         <button aria-current={tab === 'settings' ? 'page' : undefined} onClick={() => setTab('settings')}><span className="nav-label"><Icon name="settings" /><span>Settings</span></span></button>

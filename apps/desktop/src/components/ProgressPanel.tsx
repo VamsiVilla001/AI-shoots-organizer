@@ -30,15 +30,18 @@ const STEPS: Record<string, { label: string; doing: string }> = {
   albums: { label: 'Build albums', doing: 'Rebuilding player, team and group-size albums' },
 }
 
+// Design-system chart tokens. Ember (chart-1) is reserved for the CPU line, the
+// story of the chart; the stage bands behind it are context.
 const STAGE_COLOURS: Record<string, string> = {
-  scan: '#d95f18',
-  thumbnail: '#6e6759',
-  analysePhoto: '#b8a04a',
-  analyseVideo: '#f58138',
-  recognise: '#2e7d5b',
-  cluster: '#8a6e93',
-  albums: '#4e8a80',
+  scan: 'var(--chart-2)',
+  thumbnail: 'var(--ink-4)',
+  analysePhoto: 'var(--chart-5)',
+  analyseVideo: 'var(--chart-4)',
+  recognise: 'var(--ok)',
+  cluster: 'var(--ink-3)',
+  albums: 'var(--chart-3)',
 }
+const STAGE_FALLBACK = 'var(--chart-2)'
 
 type StepState = 'done' | 'running' | 'blocked' | 'waiting' | 'failed'
 
@@ -178,7 +181,7 @@ export function ProgressPanel(props: { shootId: number }) {
                 : `Processing — ${progress.stage}`
               : 'Processing complete'}
           </strong>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
             <button className="small ghost" onClick={() => setShowSteps((shown) => !shown)}>
               {showSteps ? 'Hide detail' : 'Show detail'}
             </button>
@@ -273,13 +276,13 @@ export function ProgressPanel(props: { shootId: number }) {
         {progress.mediaFailed > 0 && (
           <div>
             Files failed
-            <strong style={{ color: 'var(--error)' }}>{formatCount(progress.mediaFailed)}</strong>
+            <strong style={{ color: 'var(--danger)' }}>{formatCount(progress.mediaFailed)}</strong>
           </div>
         )}
         {progress.jobsFailed > 0 && (
           <div>
             Failed jobs
-            <strong style={{ color: 'var(--error)' }}>{formatCount(progress.jobsFailed)}</strong>
+            <strong style={{ color: 'var(--danger)' }}>{formatCount(progress.jobsFailed)}</strong>
           </div>
         )}
       </div>
@@ -357,7 +360,7 @@ function TelemetryPanel(props: { telemetry: ShootTelemetry; embedded?: boolean }
                 const stageMs = elapsedFor(stage.completedAt) - elapsedFor(stage.startedAt)
                 return (
                   <span key={stage.stage}>
-                    <i style={{ background: STAGE_COLOURS[stage.stage] ?? '#94a3b8' }} />
+                    <i style={{ background: STAGE_COLOURS[stage.stage] ?? STAGE_FALLBACK }} />
                     {STEPS[stage.stage]?.label ?? stage.stage} {formatDuration(stageMs / 1000)}
                   </span>
                 )
@@ -430,7 +433,7 @@ function ResourceChart(props: { telemetry: ShootTelemetry }) {
               y={top}
               width={Math.max(1, x(end) - x(start))}
               height={plotHeight}
-              fill={STAGE_COLOURS[stage.stage] ?? '#94a3b8'}
+              style={{ fill: STAGE_COLOURS[stage.stage] ?? STAGE_FALLBACK }}
               opacity="0.055"
             >
               <title>{STEPS[stage.stage]?.label ?? stage.stage}: {formatDuration((end - start) / 1000)}</title>

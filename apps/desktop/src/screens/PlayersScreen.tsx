@@ -135,7 +135,7 @@ function ManagePlayerModal(props: {
 
       <label className="field">
         <span>Merge into another player</span>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           <select style={{ flex: 1 }} value={mergeTarget} onChange={(e) => setMergeTarget(e.target.value)}>
             <option value="">Choose target…</option>
             {props.all
@@ -178,7 +178,7 @@ function ManagePlayerModal(props: {
         </button>
       </div>
 
-      {error && <div style={{ color: 'var(--error)', fontSize: 13 }}>{error}</div>}
+      {error && <div style={{ color: 'var(--danger)', fontSize: 13 }}>{error}</div>}
       <div className="buttons">
         <button onClick={onClose}>Cancel</button>
         <button className="primary" disabled={!name.trim()} onClick={() => save.mutate()}>

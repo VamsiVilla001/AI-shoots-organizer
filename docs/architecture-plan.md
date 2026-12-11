@@ -1,6 +1,8 @@
 # SKWAD Media Organiser
 ## Architecture & Development Plan
 
+For the first office release, use the [current delivery plan](SKWAD-Media-Organiser-Handoff-rev3.md#9-first-office-release) and [office architecture](architecture/SKWAD-Consolidated-Architecture-Video-Intelligence-corrected.md#first-office-release-architecture). This document records earlier planning.
+
 **Target Platforms:** Windows 10/11 and macOS on Apple Silicon  
 **Primary Use Case:** Automatically organise esports media shoots by identifying players in photos and videos and generating player-wise albums.
 

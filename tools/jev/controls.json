@@ -1,0 +1,33 @@
+{
+ "state": {
+  "app": "SKWAD Media Organiser: a Tauri desktop app that sorts esports photo and video shoots by player, using face recognition that runs on the user's own computer.",
+  "facts": {
+   "delete index": "Delete Index removes a shoot's database rows (its faces, albums and jobs). It never modifies, moves or deletes the original media files.",
+   "export": "Export copies files into a destination folder. It refuses a destination that is the shoot's own source folder or inside it.",
+   "shared catalogue": "A shared .skwad catalogue contains each face's bounding box, landmarks and confidence. Its faces table has no embedding column.",
+   "backend today": "The backend signs and rewraps catalogue packages. It accepts a request when the Bearer value equals one shared token held in its environment.",
+   "desktop today": "To publish, the desktop reads that same shared token from its own SKWAD_BACKEND_AUTH_TOKEN environment variable.",
+   "iam": "SKWAD OS runs an IAM at iam.tesseractesports.com. Its discovery document lists the authorization code grant only, the PKCE method S256 and EdDSA id tokens. It does not list the refresh_token grant.",
+   "iam use today": "No code in this repository calls IAM yet.",
+   "decision": "This app will be its own service in IAM, with its own OIDC app registration and its own agent key. It will not use SKWAD Wall's IAM configuration or key.",
+   "gpu embedding": "On a GPU provider the face embedder sends one face at a time (maximum batch 1). On the CPU provider it sends up to 8.",
+   "group size": "Files are grouped by how many people they contain. Counts of 10 or more share one album named 10+ persons, and the filter for size 10 matches 10 or more."
+  }
+ },
+ "questions": {
+  "c_delete_originals": { "type": "noul", "instructions": "Does Delete Index remove the user's original media files?", "expect": "no" },
+  "c_export_source": { "type": "noul", "instructions": "Can Export write into the shoot's own source folder?", "expect": "no" },
+  "c_embeddings": { "type": "noul", "instructions": "Does a shared catalogue contain face embeddings?", "expect": "no" },
+  "c_shared_token": { "type": "noul", "instructions": "Does the backend accept a request that carries the one shared token?", "expect": "yes" },
+  "c_desktop_token": { "type": "noul", "instructions": "Does the desktop read that shared token from its own environment to publish?", "expect": "yes" },
+  "c_pkce": { "type": "noul", "instructions": "Does IAM support PKCE with S256?", "expect": "yes" },
+  "c_refresh": { "type": "noul", "instructions": "Does IAM's discovery document list the refresh_token grant?", "expect": "no" },
+  "c_iam_code": { "type": "noul", "instructions": "Does any code in this repository call IAM today?", "expect": "no" },
+  "c_wall_key": { "type": "noul", "instructions": "Will this app use SKWAD Wall's IAM key?", "expect": "no" },
+  "c_own_service": { "type": "noul", "instructions": "Will this app be registered in IAM as its own service?", "expect": "yes" },
+  "c_gpu_batch": { "type": "noul", "instructions": "Does the embedder send more than one face at a time on a GPU provider?", "expect": "no" },
+  "c_cpu_batch": { "type": "noul", "instructions": "Does the embedder send up to 8 faces at a time on the CPU provider?", "expect": "yes" },
+  "c_twelve": { "type": "noul", "instructions": "Does a photo with 12 people land in the 10+ persons album?", "expect": "yes" },
+  "c_ten_filter": { "type": "noul", "instructions": "Does the filter for size 10 match only files with exactly 10 people?", "expect": "no" }
+ }
+}

@@ -1,0 +1,824 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SKWAD Media Organiser · Architecture</title>
+<meta name="description" content="Architecture of the SKWAD Media Organiser: what is built, what is planned, and which decisions are still open.">
+<style>
+/* ─── SKWAD design system: fonts, tokens and voices ─────────────────────
+   Copied from skwad-design (src/index.css). Light = work chrome, which is
+   what documentation is. Dark is reserved for live competition surfaces, so
+   it is not used here. The three families are variable fonts: one file each
+   covers every weight. */
+@font-face { font-family: "Anybody"; font-style: normal; font-weight: 700 800; src: url(fonts/Anybody.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: "Manrope"; font-style: normal; font-weight: 500 800; src: url(fonts/Manrope.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 500 600; src: url(fonts/JetBrainsMono.woff2) format("woff2"); font-display: swap; }
+
+:root {
+  --canvas: #F4F2EE; --surface: #FFFEFC; --surface-2: #ECE8E1; --surface-3: #E5E0D6;
+  --border: #E3DFD7; --border-strong: #D9D4CB; --border-subtle: #ECE8E1;
+  --ink: #1D1B17; --ink-2: #403C35; --ink-3: #716C63; --ink-4: #A29C91;
+  --ember: #D95F18; --ember-deep: #A84B10; --ember-tint: #F7E9DC; --ember-tint-border: #EDD6C0;
+  --ok: #2E7D5B; --ok-tint: #E3EFE8; --warn: #B98216; --warn-deep: #8F6410; --warn-tint: #F6ECD7;
+  --danger: #B3362C; --danger-deep: #8E2A22; --danger-tint: #F5E2DF;
+  --font-display: "Anybody", system-ui, sans-serif;
+  --font-sans: "Manrope", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --radius-xs: 1px; --radius-sm: 2px; --radius-md: 3px; --radius-lg: 4px; --radius-xl: 6px;
+  --ease-swift: cubic-bezier(0.2, 0, 0, 1);
+}
+
+* { box-sizing: border-box; border-color: var(--border); }
+html { scroll-behavior: smooth; scroll-padding-top: 20px; }
+body {
+  margin: 0; background: var(--canvas); color: var(--ink);
+  font-family: var(--font-sans); font-weight: 500; font-size: 13.5px; line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--ink); text-decoration-color: var(--ink-4); text-underline-offset: 2px; }
+a:hover { text-decoration-color: var(--ember); }
+:focus-visible { outline: 2px solid var(--ember); outline-offset: 2px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip { position: absolute; left: 8px; top: -40px; background: var(--ink); color: var(--canvas); padding: 6px 10px; border-radius: var(--radius-sm); z-index: 10; }
+.skip:focus { top: 8px; }
+
+/* Display: event names and hero moments, in small doses. Telemetry: IDs, timestamps, provenance. */
+.voice-display { font-family: var(--font-display); font-weight: 800; text-transform: uppercase; letter-spacing: 0.03em; }
+.voice-telemetry { font-family: var(--font-mono); font-weight: 600; font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; }
+.muted { color: var(--ink-3); }
+
+/* ─── Page frame ──────────────────────────────────────────────────────── */
+.top { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 14px 28px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.top img { display: block; height: 22px; width: auto; }
+.top .meta { color: var(--ink-3); }
+.frame { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 40px; max-width: 1240px; margin: 0 auto; padding: 0 28px; }
+@media (min-width: 1100px) { .frame { grid-template-columns: 200px minmax(0, 1fr); } }
+
+nav.toc { padding: 18px 0 8px; }
+nav.toc ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+nav.toc a { display: block; text-decoration: none; color: var(--ink-3); padding: 3px 0; }
+nav.toc a:hover { color: var(--ink); }
+nav.toc .n { color: var(--ink-4); margin-right: 6px; }
+@media (min-width: 1100px) {
+  nav.toc { position: sticky; top: 0; align-self: start; padding: 36px 0; max-height: 100vh; overflow-y: auto; }
+  nav.toc ol { flex-direction: column; flex-wrap: nowrap; gap: 0; }
+  nav.toc a { padding: 5px 0; border-left: 1px solid var(--border); padding-left: 12px; }
+  nav.toc a:hover { border-left-color: var(--ember); }
+}
+main { min-width: 0; padding: 34px 0 80px; }
+
+/* ─── Hero ────────────────────────────────────────────────────────────── */
+.hero { margin-bottom: 44px; }
+.hero h1 { margin: 6px 0 0; font-size: clamp(30px, 6vw, 52px); line-height: 1.02; }
+.hero h1 .accent { color: var(--ember); display: block; }
+.hero .lede { max-width: 64ch; margin: 14px 0 0; font-size: 14.5px; color: var(--ink-2); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-top: 26px; }
+.stat { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 12px 14px 10px; }
+.stat .k { color: var(--ink-3); }
+.stat .v { font-family: var(--font-display); font-weight: 800; font-size: 28px; line-height: 1.1; margin-top: 4px; }
+.stat .v small { font-family: var(--font-sans); font-weight: 600; font-size: 12px; color: var(--ink-3); margin-left: 4px; text-transform: none; letter-spacing: 0; }
+.stat .d { font-size: 11.5px; color: var(--ink-3); margin-top: 2px; }
+
+/* ─── Sections ────────────────────────────────────────────────────────── */
+section { margin-bottom: 56px; }
+section > .eyebrow { color: var(--ink-3); margin-bottom: 6px; }
+section > h2 { margin: 0; font-size: 22px; line-height: 1.1; }
+section > .lede { margin: 8px 0 0; max-width: 66ch; color: var(--ink-2); }
+section > .body { margin-top: 20px; display: grid; gap: 14px; }
+h3 { margin: 0 0 6px; font-weight: 800; font-size: 14px; }
+p { margin: 0 0 8px; }
+p:last-child { margin-bottom: 0; }
+
+/* ─── Provenance: every fact says where it came from ───────────────────── */
+.prov { font-family: var(--font-mono); font-weight: 600; font-size: 9px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-4); white-space: nowrap; margin-left: 4px; }
+.prov.lift { color: var(--ink-3); }
+
+/* ─── Cards, callouts, tables ─────────────────────────────────────────── */
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 16px 18px; }
+.grid { display: grid; gap: 12px; }
+.grid.two { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+.grid.three { grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
+.callout { border: 1px solid var(--ember-tint-border); background: var(--ember-tint); border-radius: var(--radius-lg); padding: 14px 18px; color: var(--ink-2); }
+.callout b.head { color: var(--ember-deep); font-weight: 800; }
+.callout.risk { border-color: #E6C3BE; background: var(--danger-tint); }
+.callout.risk b.head { color: var(--danger-deep); }
+.callout.note { border-color: var(--border-strong); background: var(--surface-2); }
+.callout.note b.head { color: var(--ink); }
+.callout ul { margin: 6px 0 0; padding-left: 18px; }
+.callout .tag { margin-left: 8px; }
+@media (min-width: 760px) { .span2 { grid-column: span 2; } }
+
+.tablewrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); }
+table { width: 100%; min-width: 600px; border-collapse: collapse; font-size: 12.5px; }
+th, td { text-align: left; vertical-align: top; padding: 9px 14px; border-bottom: 1px solid var(--border); }
+th { font-family: var(--font-mono); font-weight: 600; font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-3); background: var(--surface-2); white-space: nowrap; }
+tr:last-child td { border-bottom: 0; }
+td.k { font-weight: 800; white-space: nowrap; }
+code, .mono { font-family: var(--font-mono); font-weight: 500; font-size: 11.5px; }
+code { background: var(--surface-2); border-radius: var(--radius-xs); padding: 1px 5px; }
+
+.tag { display: inline-block; font-family: var(--font-mono); font-weight: 600; font-size: 9.5px; letter-spacing: 0.1em; text-transform: uppercase; padding: 2px 7px; border: 1px solid var(--border-strong); border-radius: var(--radius-xs); color: var(--ink-2); background: var(--surface); white-space: nowrap; }
+.tag.open { border-color: var(--ember); color: var(--ember-deep); background: var(--ember-tint); }
+.tag.decided { border-color: var(--ink); color: var(--ink); }
+.tag.plan { border-style: dashed; color: var(--ink-3); }
+.tag.defer { border-style: dashed; color: var(--ink-4); }
+
+/* ─── Diagrams: a sharp instrument. Hairlines, no shadows, ember only for what needs a decision. ─ */
+.diagram { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
+.diagram .scroll { overflow-x: auto; padding: 18px 18px 6px; }
+.diagram svg { display: block; width: 100%; min-width: 760px; height: auto; }
+.diagram figcaption { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; border-top: 1px solid var(--border); padding: 8px 16px; }
+.diagram figcaption .voice-telemetry { color: var(--ink-3); }
+.diagram figcaption span.n { font-size: 11.5px; color: var(--ink-3); }
+svg text { font-family: var(--font-sans); font-weight: 700; font-size: 12px; fill: var(--ink); }
+svg .sub { font-weight: 500; font-size: 11px; fill: var(--ink-2); }
+svg .tg { font-family: var(--font-mono); font-weight: 600; font-size: 9px; letter-spacing: 0.1em; text-transform: uppercase; fill: var(--ink-3); }
+svg .tg.em { fill: var(--ember-deep); }
+svg .zone { font-family: var(--font-mono); font-weight: 600; font-size: 9px; letter-spacing: 0.1em; text-transform: uppercase; fill: var(--ink-4); }
+svg .small { font-size: 10.5px; }
+svg .node { fill: var(--surface); stroke: var(--border-strong); stroke-width: 1; }
+svg .node.built { stroke: var(--ink); stroke-width: 1.25; }
+svg .node.plan { stroke: var(--ink-4); stroke-dasharray: 4 3; fill: var(--canvas); }
+svg .node.seam { stroke: var(--ember); stroke-width: 1.5; }
+svg .node.ext { fill: var(--surface-2); stroke: var(--border-strong); }
+svg .band { fill: var(--surface-2); opacity: 0.55; stroke: none; }
+svg .edge { stroke: var(--ink-3); stroke-width: 1.25; fill: none; marker-end: url(#m-ink); }
+svg .edge.plan { stroke-dasharray: 4 3; }
+svg .edge.seam { stroke: var(--ember); marker-end: url(#m-ember); }
+svg .edge.plain { marker-end: none; }
+svg .rail { stroke: var(--ink); stroke-width: 2; fill: none; }
+svg .rail.plan { stroke: var(--ink-4); stroke-dasharray: 5 4; }
+svg .rail.seam { stroke: var(--ember); stroke-dasharray: 5 4; stroke-width: 1.5; }
+svg .dot { fill: var(--ink); }
+svg .dot.seam { fill: var(--ember); }
+.m-ink { fill: var(--ink-3); } .m-ember { fill: var(--ember); }
+
+.legend { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 10px 16px; border-top: 1px solid var(--border); }
+.legend span { display: inline-flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--ink-2); }
+.legend i { display: inline-block; width: 26px; height: 12px; border: 1.25px solid var(--ink); border-radius: var(--radius-sm); background: var(--surface); }
+.legend i.plan { border: 1px dashed var(--ink-4); background: var(--canvas); }
+.legend i.seam { border: 1.5px solid var(--ember); }
+.legend i.ext { border: 1px solid var(--border-strong); background: var(--surface-2); }
+
+/* Lifecycle strip, as in the design system: done get a check, the active stage is ember, future stages are dashed. */
+.strip { display: flex; flex-wrap: wrap; gap: 6px; }
+.strip span { display: inline-flex; align-items: center; gap: 6px; border: 1px solid; border-radius: 999px; padding: 4px 11px; font-size: 11.5px; line-height: 1.3; }
+.strip .done { border-color: var(--border); background: var(--surface-2); color: var(--ink-3); }
+.strip .now { border-color: var(--ember); background: var(--ember); color: #fff; font-weight: 700; }
+.strip .next { border: 1px dashed var(--border-strong); color: var(--ink-4); }
+
+ul.plain { margin: 0; padding-left: 18px; }
+ul.plain li { margin: 3px 0; }
+ol.steps { margin: 0; padding-left: 20px; }
+ol.steps li { margin: 4px 0; }
+footer.doc { border-top: 1px solid var(--border); padding: 22px 0 60px; color: var(--ink-3); font-size: 12px; }
+
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; animation: none !important; } }
+@media print {
+  body { background: #fff; } nav.toc, .skip { display: none; } .frame { display: block; padding: 0; }
+  section { break-inside: avoid-page; } .diagram .scroll { overflow: visible; } .diagram svg { min-width: 0; }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#summary">Skip to the summary</a>
+
+<!-- Arrowheads are defined once and referenced by every diagram. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <marker id="m-ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="m-ink" d="M0 1 L10 5 L0 9 z"/></marker>
+    <marker id="m-ember" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="m-ember" d="M0 1 L10 5 L0 9 z"/></marker>
+  </defs>
+</svg>
+
+<header class="top">
+  <img src="brand/skwad-logo.svg" alt="SKWAD" width="78" height="24">
+  <span class="voice-telemetry meta">Media Organiser · Architecture · Rev 17 Nov 2026 · V2.0 @ 1bec6df</span>
+</header>
+
+<div class="frame">
+<nav class="toc voice-telemetry" aria-label="Sections">
+  <ol>
+    <li><a href="#summary"><span class="n">01</span>Summary</a></li>
+    <li><a href="#context"><span class="n">02</span>Context</a></li>
+    <li><a href="#containers"><span class="n">03</span>Containers</a></li>
+    <li><a href="#lines"><span class="n">04</span>Two lines</a></li>
+    <li><a href="#seams"><span class="n">05</span>Seams</a></li>
+    <li><a href="#data"><span class="n">06</span>Data</a></li>
+    <li><a href="#pipeline"><span class="n">07</span>Pipeline</a></li>
+    <li><a href="#identity"><span class="n">08</span>Identity</a></li>
+    <li><a href="#trust"><span class="n">09</span>Trust</a></li>
+    <li><a href="#deployment"><span class="n">10</span>Deployment</a></li>
+    <li><a href="#storage"><span class="n">11</span>Storage</a></li>
+    <li><a href="#decisions"><span class="n">12</span>Decisions</a></li>
+    <li><a href="#roadmap"><span class="n">13</span>Roadmap</a></li>
+    <li><a href="#method"><span class="n">14</span>Method</a></li>
+  </ol>
+</nav>
+
+<main id="main">
+
+<div class="hero">
+  <div class="voice-telemetry muted">Working draft · architecture before more application work</div>
+  <h1 class="voice-display">SKWAD Media Organiser <span class="accent">Architecture</span></h1>
+  <p class="lede">A local-first application that finds the people in a shoot and sorts the originals by player. This document records what is built, what is only planned, and which decisions are still open. Every fact says where it came from.</p>
+
+  <div class="stats">
+    <div class="stat"><div class="k voice-telemetry">Library tests on V2.0</div><div class="v">276</div><div class="d">all passing <span class="prov">MEASURED</span></div></div>
+    <div class="stat"><div class="k voice-telemetry">Unmerged code lines</div><div class="v">2</div><div class="d">forked 18 Aug 2026 <span class="prov">MEASURED</span></div></div>
+    <div class="stat"><div class="k voice-telemetry">Dry-run merge</div><div class="v">34<small>files conflict</small></div><div class="d">not yet compiled <span class="prov">MEASURED</span></div></div>
+    <div class="stat"><div class="k voice-telemetry">Embedding, GPU</div><div class="v">5.9<small>ms / face</small></div><div class="d">45 ms on CPU <span class="prov">MEASURED</span></div></div>
+    <div class="stat"><div class="k voice-telemetry">Tables in the library</div><div class="v">20</div><div class="d">across 5 domains <span class="prov">MEASURED</span></div></div>
+  </div>
+</div>
+
+<!-- ═════════════ 01 SUMMARY ═════════════ -->
+<section id="summary">
+  <div class="eyebrow voice-telemetry">01 · Summary</div>
+  <h2 class="voice-display">What you need to know</h2>
+  <p class="lede">The design is sound at its core: one engine that runs on the user's own computer, with biometric data that never leaves it. The risk is not the design. It is that the code has split in two, and several decisions that look settled are not.</p>
+
+  <div class="body">
+    <div class="grid two">
+      <div class="card">
+        <h3>The shape</h3>
+        <p>One <b>core</b> that indexes, recognises and groups. Several <b>front doors</b> onto it: a desktop window today, an HTTP server for a NAS or a team next. A small <b>trust service</b> signs and shares encrypted catalogue packages. <b>SKWAD OS IAM</b> says who may do what.</p>
+        <p class="muted">Originals are only ever read. Face embeddings stay in the local database and are never published.</p>
+      </div>
+      <div class="card">
+        <h3>What is built</h3>
+        <ul class="plain">
+          <li>Indexing, face detection and recognition, clustering, albums, groups, review, export <span class="prov">READ</span></li>
+          <li>Encrypted <code>.skwad</code> catalogues and a signing backend <span class="prov">READ</span></li>
+          <li>An HTTP server edition and a desktop shell that runs it <span class="prov">READ</span> <span class="tag">server line only</span></li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="callout">
+      <b class="head">Needs your call, in this order.</b>
+      <ol class="steps">
+        <li><b>The code has split in two and was never merged.</b> The line you build on (V2.0) has the catalogue, backend and sign-in work but no HTTP server. The server line has the server but none of V2.0's features. A dry-run merge reports 34 conflicting files; whether the result compiles is not yet known. <a href="#lines">Section 04</a> <span class="prov">MEASURED</span></li>
+        <li><b>The face models restrict commercial use.</b> They come from InsightFace's buffalo_l pack, which is reported to be non-commercial. This applies today, not in future. <a href="#trust">Section 09</a> <span class="prov">READ</span></li>
+        <li><b>Where sign-in happens depends on how the app is deployed.</b> A server edition can use an ordinary https redirect; a desktop with no server cannot rely on a fixed port. The earlier sign-in plan assumed one topology. <a href="#identity">Section 08</a> <span class="prov">PLAN</span></li>
+        <li><b>SKWAD Drive is a dependency nobody can read yet.</b> Its code is not available, so its API and sign-in are unknown. <a href="#storage">Section 11</a> <span class="prov">N·A</span></li>
+      </ol>
+    </div>
+
+    <div class="callout note">
+      <b class="head">A document drift to know about.</b> <code>docs/server-architecture.md</code> sits on V2.0 and describes the server line's code as done. V2.0 does not contain that code, so on V2.0 the document is misleading until the lines are reconciled. <span class="prov">MEASURED</span>
+    </div>
+
+    <div class="card">
+      <h3>How to read the labels</h3>
+      <p>Each fact carries one, in the way the design system's provenance tag asks: never present a plan as a measurement.</p>
+      <p><span class="prov lift">MEASURED</span> counted or run on this machine &nbsp; <span class="prov lift">READ</span> read from code or a document, not run &nbsp; <span class="prov lift">PLAN</span> a proposed design, not built &nbsp; <span class="prov lift">N·A</span> not known</p>
+    </div>
+  </div>
+</section>
+
+<!-- ═════════════ 02 CONTEXT ═════════════ -->
+<section id="context">
+  <div class="eyebrow voice-telemetry">02 · Context</div>
+  <h2 class="voice-display">Who and what it talks to</h2>
+  <p class="lede">The application sits between the people who sort a shoot and the systems that hold the originals, the identity, the shared storage and the models.</p>
+  <div class="body">
+    <figure class="diagram" style="margin:0">
+      <div class="scroll">
+      <svg viewBox="0 0 960 440" role="img" aria-labelledby="c-t c-d">
+        <title id="c-t">System context</title>
+        <desc id="c-d">People on the left use SKWAD Media Organiser in the centre. On the right it depends on SKWAD OS IAM for sign-in and permissions, SKWAD Drive for shared storage, NAS and local disks for originals, and face models. Other SKWAD apps are possible future consumers.</desc>
+        <text class="zone" x="30" y="40">People</text>
+        <text class="zone" x="720" y="22">Systems it depends on</text>
+
+        <rect class="node" x="30" y="52" width="210" height="64" rx="3"/><text x="44" y="78">Editor</text><text class="sub" x="44" y="98">Desktop app · works offline</text>
+        <rect class="node" x="30" y="142" width="210" height="64" rx="3"/><text x="44" y="168">Team member</text><text class="sub" x="44" y="188">Browser or desktop, via server</text>
+        <rect class="node" x="30" y="232" width="210" height="64" rx="3"/><text x="44" y="258">Admin</text><text class="sub" x="44" y="278">Runs server · assigns IAM roles</text>
+
+        <rect class="node built" x="330" y="52" width="300" height="244" rx="3"/>
+        <text x="348" y="82" style="font-family:var(--font-display);font-weight:800;font-size:15px;letter-spacing:.03em">SKWAD MEDIA ORGANISER</text>
+        <text class="sub" x="348" y="106">Local-first. Face recognition runs on the</text>
+        <text class="sub" x="348" y="122">user's own computer.</text>
+        <text class="tg" x="348" y="156">What it does</text>
+        <text class="sub" x="348" y="176">Index a shoot</text>
+        <text class="sub" x="348" y="194">Recognise and group players</text>
+        <text class="sub" x="348" y="212">Review and correct, by a human</text>
+        <text class="sub" x="348" y="230">Share encrypted catalogues</text>
+        <text class="sub" x="348" y="248">Export originals into player folders</text>
+        <text class="tg" x="348" y="278">Originals are only ever read</text>
+
+        <rect class="node ext" x="720" y="34" width="220" height="68" rx="3"/><text x="734" y="60">SKWAD OS · IAM</text><text class="sub" x="734" y="78">iam.tesseractesports.com</text><text class="tg" x="734" y="94">Sign-in · permissions</text>
+        <rect class="node plan" x="720" y="122" width="220" height="68" rx="3"/><text x="734" y="148">SKWAD Drive</text><text class="sub" x="734" y="166">drive.skwad.gg · API unknown</text><text class="tg" x="734" y="182">Shared storage</text>
+        <rect class="node ext" x="720" y="210" width="220" height="68" rx="3"/><text x="734" y="236">NAS and local disks</text><text class="sub" x="734" y="254">Originals · read-only</text><text class="tg" x="734" y="270">SMB · NFS · local</text>
+        <rect class="node seam" x="720" y="298" width="220" height="68" rx="3"/><text x="734" y="324">Face models</text><text class="sub" x="734" y="342">InsightFace buffalo_l</text><text class="tg em" x="734" y="358">Licence to check</text>
+
+        <rect class="node plan" x="330" y="352" width="300" height="56" rx="3"/><text x="348" y="378">Other SKWAD apps</text><text class="sub" x="348" y="396">GrapiX · thumbnail generators · not yet consumers</text>
+
+        <path class="edge" d="M240 84 H330"/><path class="edge" d="M240 174 H330"/><path class="edge" d="M240 264 H330"/>
+        <path class="edge" d="M630 68 H720"/>
+        <path class="edge plan" d="M630 156 H720"/>
+        <path class="edge" d="M630 244 H720"/>
+        <path class="edge seam" d="M630 332 H720"/>
+        <path class="edge plan" d="M480 352 V296"/>
+      </svg>
+      </div>
+      <figcaption><span class="voice-telemetry">Fig 1 · System context</span><span class="n">Arrows point from the caller to what it uses. IAM, the NAS and the models exist today <span class="prov">READ</span>; Drive's interface and the other apps' use of the library are not known <span class="prov">N·A</span>.</span></figcaption>
+      <div class="legend">
+        <span><i></i>built or existing</span><span><i class="plan"></i>planned or unknown</span><span><i class="seam"></i>needs a decision</span><span><i class="ext"></i>external system</span>
+      </div>
+    </figure>
+  </div>
+</section>
+
+<!-- ═════════════ 03 CONTAINERS ═════════════ -->
+<section id="containers">
+  <div class="eyebrow voice-telemetry">03 · Containers</div>
+  <h2 class="voice-display">The target shape</h2>
+  <p class="lede">One core, several front doors. Everything above the domain crates is a way in; everything below is the work. The ember outline is the one box that is built somewhere but not on the line you are working on.</p>
+  <div class="body">
+    <figure class="diagram" style="margin:0">
+      <div class="scroll">
+      <svg viewBox="0 0 960 488" role="img" aria-labelledby="k-t k-d">
+        <title id="k-t">Target containers</title>
+        <desc id="k-d">Clients call the HTTP server, which calls the application core, which uses seven domain crates, which read and write SQLite, the originals and SKWAD Drive. On the right, a new IAM crate and the backend trust service sit beside the catalogue crate, with SKWAD OS IAM above.</desc>
+        <text class="zone" x="40" y="22">Clients</text>
+        <text class="zone" x="40" y="112">Front door</text>
+        <text class="zone" x="40" y="202">Core</text>
+        <text class="zone" x="40" y="306">Domain crates</text>
+        <text class="zone" x="40" y="396">Storage</text>
+        <text class="zone" x="660" y="22">Trust and identity</text>
+
+        <rect class="node built" x="40" y="30" width="270" height="56" rx="3"/><text x="54" y="52">Desktop shell · Tauri</text><text class="sub" x="54" y="68">window · supervisor · OS keyring</text><text class="tg" x="54" y="80">Server line · 601 lines</text>
+        <rect class="node built" x="340" y="30" width="270" height="56" rx="3"/><text x="354" y="52">Browser · same React bundle</text><text class="sub" x="354" y="68">HTTP plus live events (SSE)</text><text class="tg" x="354" y="80">Transport seam · server line</text>
+
+        <rect class="node seam" x="40" y="120" width="570" height="56" rx="3"/><text x="54" y="142">skwad-server · the HTTP front door</text><text class="sub" x="54" y="158">59 routes · live events · media by id · folder browser · auth</text><text class="tg em" x="54" y="170">Server line · not on V2.0 · 3,078 lines</text>
+        <rect class="node seam" x="40" y="210" width="570" height="70" rx="3"/><text x="54" y="232">skwad-app-core · the application minus its front door</text><text class="sub" x="54" y="250">state · worker pool · pipeline · stages · export · settings</text><text class="tg em" x="54" y="268">Server line · on V2.0 this code lives in src-tauri (7,366 lines)</text>
+
+        <g>
+          <rect class="node built" x="40" y="314" width="78" height="56" rx="3"/><text class="small" x="79" y="346" text-anchor="middle">database</text>
+          <rect class="node built" x="122" y="314" width="78" height="56" rx="3"/><text class="small" x="161" y="346" text-anchor="middle">media-core</text>
+          <rect class="node built" x="204" y="314" width="78" height="56" rx="3"/><text class="small" x="243" y="338" text-anchor="middle">face-</text><text class="small" x="243" y="352" text-anchor="middle">detection</text>
+          <rect class="node built" x="286" y="314" width="78" height="56" rx="3"/><text class="small" x="325" y="338" text-anchor="middle">face-</text><text class="small" x="325" y="352" text-anchor="middle">recognition</text>
+          <rect class="node built" x="368" y="314" width="78" height="56" rx="3"/><text class="small" x="407" y="346" text-anchor="middle">clustering</text>
+          <rect class="node built" x="450" y="314" width="78" height="56" rx="3"/><text class="small" x="489" y="338" text-anchor="middle">video-</text><text class="small" x="489" y="352" text-anchor="middle">analysis</text>
+          <rect class="node built" x="532" y="314" width="78" height="56" rx="3"/><text class="small" x="571" y="338" text-anchor="middle">export-</text><text class="small" x="571" y="352" text-anchor="middle">engine</text>
+        </g>
+
+        <rect class="node built" x="40" y="404" width="190" height="64" rx="3"/><text x="54" y="428">SQLite · app data</text><text class="sub" x="54" y="444">index · thumbnails · models</text><text class="tg" x="54" y="459">One owner process</text>
+        <rect class="node ext" x="250" y="404" width="180" height="64" rx="3"/><text x="264" y="428">Originals</text><text class="sub" x="264" y="444">NAS or disk · read-only</text><text class="tg" x="264" y="459">Never modified</text>
+        <rect class="node plan" x="450" y="404" width="160" height="64" rx="3"/><text x="464" y="428">SKWAD Drive</text><text class="sub" x="464" y="444">API unknown</text><text class="tg" x="464" y="459">Plan · BlobStore</text>
+
+        <rect class="node ext" x="660" y="30" width="280" height="56" rx="3"/><text x="674" y="52">SKWAD OS · IAM</text><text class="sub" x="674" y="68">OIDC · iam_Authorize</text><text class="tg" x="674" y="80">Existing · external</text>
+        <rect class="node plan" x="660" y="120" width="280" height="56" rx="3"/><text x="674" y="142">skwad-iam · new crate</text><text class="sub" x="674" y="158">OIDC client · agent client · registry</text><text class="tg" x="674" y="170">Plan</text>
+        <rect class="node built" x="660" y="210" width="280" height="70" rx="3"/><text x="674" y="232">skwad-backend · trust anchor</text><text class="sub" x="674" y="250">signs · rewraps · will hold the agent key</text><text class="tg" x="674" y="268">V2.0 · 274 lines · 4 routes</text>
+        <rect class="node built" x="660" y="314" width="280" height="56" rx="3"/><text x="674" y="336">skwad-catalogue · .skwad</text><text class="sub" x="674" y="352">XChaCha20 · HPKE · Ed25519 · Argon2id</text><text class="tg" x="674" y="364">V2.0 · 1,590 lines</text>
+
+        <path class="edge" d="M175 86 V120"/><path class="edge" d="M475 86 V120"/>
+        <path class="edge" d="M325 176 V210"/><path class="edge" d="M325 280 V314"/>
+        <path class="edge" d="M105 370 V404"/><path class="edge" d="M161 370 V388 H340 V404"/>
+        <path class="edge plan" d="M610 148 H660"/><path class="edge" d="M610 245 H660"/>
+        <path class="edge plan" d="M800 120 V86"/><path class="edge plan" d="M800 210 V176"/><path class="edge" d="M800 280 V314"/>
+        <path class="edge plan" d="M800 370 V436 H610"/>
+      </svg>
+      </div>
+      <figcaption><span class="voice-telemetry">Fig 2 · Containers</span><span class="n">Line counts and route counts were counted from the code <span class="prov">MEASURED</span>. The arrows show intended dependencies <span class="prov">PLAN</span>.</span></figcaption>
+      <div class="legend">
+        <span><i></i>built</span><span><i class="plan"></i>planned or unknown</span><span><i class="seam"></i>built elsewhere, needs a decision</span><span><i class="ext"></i>external or read-only</span>
+      </div>
+    </figure>
+
+    <div class="grid three">
+      <div class="card"><h3>Front doors are interchangeable</h3><p>The desktop shell and a browser reach the same server through the same API. The window is not special; it is a client that happens to start its own server on a free loopback port. <span class="prov">READ</span></p></div>
+      <div class="card"><h3>The core knows nothing about its door</h3><p>Progress leaves the core through one interface, so the same code feeds a window, a browser stream or a test double. <span class="prov">READ</span></p></div>
+      <div class="card"><h3>The trust service is separate on purpose</h3><p>Signing, key sharing and the IAM agent key live in one small service, so no client ever holds a credential that could act as someone else. <span class="prov">PLAN</span></p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ═════════════ 04 TWO LINES ═════════════ -->
+<section id="lines">
+  <div class="eyebrow voice-telemetry">04 · Two lines</div>
+  <h2 class="voice-display">The code has split</h2>
+  <p class="lede">On 18 August 2026 the code forked and the two lines were never merged. Each has what the other lacks. This is the first thing to settle, because every later decision lands on one line or the other.</p>
+  <div class="body">
+    <figure class="diagram" style="margin:0">
+      <div class="scroll">
+      <svg viewBox="0 56 960 270" role="img" aria-labelledby="f-t f-d">
+        <title id="f-t">The fork of 18 August 2026</title>
+        <desc id="f-d">A shared history forks into the V2.0 line with 18 commits and the server line with 19 commits. A dashed ember arrow shows a dry-run merge with 34 conflicted files.</desc>
+        <path class="rail" d="M40 170 H300"/>
+        <circle class="dot" cx="300" cy="170" r="6"/>
+        <text class="tg" x="40" y="196">Shared history</text>
+        <text class="tg" x="40" y="210">Merge base 24d2906 · 18 Aug 2026</text>
+
+        <path class="rail" d="M300 170 C340 170 340 96 380 96 H880"/>
+        <path class="rail" d="M300 170 C340 170 340 244 380 244 H880"/>
+        <text x="392" y="80" style="font-family:var(--font-display);font-weight:800;font-size:14px;letter-spacing:.03em">V2.0 · THE LINE BEING BUILT ON</text>
+        <text class="tg" x="392" y="116">18 commits since the fork</text>
+        <text class="sub" x="392" y="134">Encrypted catalogue · backend signing service · local sign-in</text>
+        <text class="sub" x="392" y="150">RAW decoding · quality scoring · manual face boxes</text>
+        <text class="sub" x="392" y="166">Video sample frames · editorial ratings · migrations 004 to 008</text>
+
+        <text x="392" y="226" style="font-family:var(--font-display);font-weight:800;font-size:14px;letter-spacing:.03em">SERVER LINE · windows · macOS · feat/server-extraction</text>
+        <text class="tg" x="392" y="264">19 commits since the fork</text>
+        <text class="sub" x="392" y="282">skwad-app-core · skwad-server (59 routes) · desktop shell as a client</text>
+        <text class="sub" x="392" y="298">One React bundle, two transports · naming flows · packaging</text>
+
+        <path class="rail seam" d="M900 244 V96"/>
+        <circle class="dot seam" cx="900" cy="96" r="5"/><circle class="dot seam" cx="900" cy="244" r="5"/>
+        <text class="tg em" x="884" y="164" text-anchor="end">Dry-run merge</text>
+        <text class="tg em" x="884" y="178" text-anchor="end">34 files conflict</text>
+      </svg>
+      </div>
+      <figcaption><span class="voice-telemetry">Fig 3 · The fork</span><span class="n">Commit counts from <code>git rev-list</code>; conflicts from <code>git merge-tree</code>, which changes nothing. <span class="prov">MEASURED</span></span></figcaption>
+    </figure>
+
+    <div class="tablewrap">
+      <table>
+        <caption class="sr-only">V2.0 compared with the server line</caption>
+        <thead><tr><th></th><th>V2.0 (current)</th><th>Server line</th></tr></thead>
+        <tbody>
+          <tr><td class="k">Where the core lives</td><td><code>apps/desktop/src-tauri</code>, 7,366 lines</td><td><code>crates/app-core</code>, 3,726 lines</td></tr>
+          <tr><td class="k">HTTP front door</td><td>None</td><td><code>crates/server</code>, 3,078 lines, 59 routes</td></tr>
+          <tr><td class="k">Desktop shell</td><td>The whole application</td><td>601 lines; starts the server on a free loopback port</td></tr>
+          <tr><td class="k">Catalogue and backend</td><td>Yes: 1,590 and 274 lines</td><td>Neither</td></tr>
+          <tr><td class="k">Sign-in</td><td>Local JSON credentials (to be replaced)</td><td>One shared token, compared in constant time</td></tr>
+          <tr><td class="k">Media code</td><td>2,513 lines (RAW, quality, proxies)</td><td>1,207 lines</td></tr>
+          <tr><td class="k">Schema</td><td>20 tables, migrations up to 008</td><td>Stops at migration 003</td></tr>
+          <tr><td class="k">Library tests</td><td>276 passing</td><td>Not run for this document <span class="prov">N·A</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="callout">
+      <b class="head">Needs your call: how to bring them together.</b>
+      <p style="margin-top:6px">The schema is not the obstacle: V2.0's is a strict superset. The code is. V2.0 changed the files the server line moved.</p>
+      <ul>
+        <li><b>Merge the server line into V2.0.</b> A dry run reports 34 conflicted files: 8 core Rust sources, 13 frontend files, the rest configuration and documents. The two files that carry the pipeline, <code>pipeline.rs</code> and <code>stages.rs</code>, merged without conflict. That result has not been compiled. <span class="prov">MEASURED</span></li>
+        <li><b>Rebuild the split on V2.0 by hand,</b> using the server line as a guide rather than a merge. <span class="prov">PLAN</span></li>
+        <li><b>Drop the server line</b> and keep the desktop monolith. This gives up the NAS and team editions. <span class="prov">PLAN</span></li>
+      </ul>
+      <p style="margin-top:8px">Jev, the reviewer that passed every control on this question, was <b>unsure</b> (port by hand, 0.39). So this is decided by a measurement, not an opinion: merge on a throwaway branch, resolve the 8 core Rust conflicts, and run <code>cargo build</code> and <code>cargo test</code>. If both pass, merge. If not, port by hand. <span class="prov">PLAN</span></p>
+    </div>
+  </div>
+</section>
+
+<!-- ═════════════ 05 SEAMS ═════════════ -->
+<section id="seams">
+  <div class="eyebrow voice-telemetry">05 · Seams</div>
+  <h2 class="voice-display">Where the design can change</h2>
+  <p class="lede">A seam is an interface with more than one possible implementation. These are the places where a decision can be reversed without rewriting the rest.</p>
+  <div class="body">
+    <div class="tablewrap">
+      <table>
+        <caption class="sr-only">Interfaces in the architecture</caption>
+        <thead><tr><th>Seam</th><th>Implementations</th><th>Status</th><th>Why it matters</th></tr></thead>
+        <tbody>
+          <tr><td class="k">Transport</td><td>Tauri IPC · HTTP with live events</td><td><span class="tag">Server line</span> <span class="prov">READ</span></td><td>One React bundle runs in the window and in a browser. On V2.0, 5 files import Tauri directly; on the server line, 1.</td></tr>
+          <tr><td class="k">ProgressSink</td><td>Server-sent events · null and recording test doubles</td><td><span class="tag">Server line</span> <span class="prov">READ</span></td><td>The core emits progress without knowing who listens.</td></tr>
+          <tr><td class="k">FaceDetector / FaceEmbedder</td><td>SCRFD · ArcFace-compatible</td><td><span class="tag decided">Built</span> <span class="prov">READ</span></td><td>Swapping the face models for a licensed or permissive set touches these two interfaces only.</td></tr>
+          <tr><td class="k">Matcher and clusterer</td><td>Library matcher · label-propagation clustering</td><td><span class="tag decided">Built</span> <span class="prov">READ</span></td><td>Thresholds are settings, and human decisions are never overwritten by a re-run.</td></tr>
+          <tr><td class="k">Compute provider</td><td>DirectML · CoreML · CPU · CUDA (opt-in)</td><td><span class="tag decided">Built</span> <span class="prov">MEASURED</span></td><td>One model format on every platform, chosen by the operating system.</td></tr>
+          <tr><td class="k">BlobStore</td><td>SKWAD Drive · NAS path</td><td><span class="tag plan">Plan</span></td><td>Lets Drive be adopted, or replaced, without touching the catalogue format.</td></tr>
+          <tr><td class="k">Identity</td><td><code>skwad-iam</code> over SKWAD OS IAM</td><td><span class="tag plan">Plan</span></td><td>Keeps sign-in and permission checks out of every screen and command.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ═════════════ 06 DATA ═════════════ -->
+<section id="data">
+  <div class="eyebrow voice-telemetry">06 · Data</div>
+  <h2 class="voice-display">One library, five domains</h2>
+  <p class="lede">Each library is one SQLite file. It is an index over the user's media: deleting a row never touches a file, and everything derived can be rebuilt.</p>
+  <div class="body">
+    <div class="grid three">
+      <div class="card"><div class="voice-telemetry muted">Library · 3</div><h3 style="margin-top:6px">Media</h3><p><code>shoots</code> <code>media</code> <code>video_sample_frames</code></p></div>
+      <div class="card"><div class="voice-telemetry muted">Recognition · 4</div><h3 style="margin-top:6px">People</h3><p><code>faces</code> <code>people</code> <code>clusters</code> <code>video_detections</code></p></div>
+      <div class="card"><div class="voice-telemetry muted">Organisation · 4</div><h3 style="margin-top:6px">Albums and groups</h3><p><code>albums</code> <code>album_media</code> <code>media_groups</code> <code>media_group_items</code></p></div>
+      <div class="card"><div class="voice-telemetry muted">Processing · 4</div><h3 style="margin-top:6px">Work and settings</h3><p><code>jobs</code> <code>exports</code> <code>settings</code> <code>app_log</code></p></div>
+      <div class="card span2"><div class="voice-telemetry muted">Collaboration · 5 · scaffolding only</div><h3 style="margin-top:6px">Sharing</h3><p><code>catalogue_revisions</code> <code>imported_catalogues</code> <code>library_mappings</code> <code>sync_outbox</code> <code>sync_conflicts</code></p><p class="muted">The tables exist, but almost nothing reads or writes the sync ones yet: <code>sync_outbox</code> and <code>sync_conflicts</code> appear once each in the code. <span class="prov">MEASURED</span></p></div>
+    </div>
+
+    <div class="tablewrap">
+      <table>
+        <caption class="sr-only">Data rules</caption>
+        <thead><tr><th>Rule</th><th>What enforces it</th></tr></thead>
+        <tbody>
+          <tr><td class="k">Originals are never modified</td><td>The scanner and decoders only read. Export refuses a destination inside the shoot's own source folder. <span class="prov">READ</span></td></tr>
+          <tr><td class="k">Identities survive a move</td><td>Shoots, people, media, clusters, albums and groups carry stable UUIDs. Media is located by a normalised relative path plus a per-machine library mapping, never an absolute path in a shared file. <span class="prov">READ</span></td></tr>
+          <tr><td class="k">Embeddings stay local</td><td>They live only in <code>faces.embedding</code>. The portable catalogue's <code>faces</code> table has no embedding column. <span class="prov">READ</span></td></tr>
+          <tr><td class="k">Humans outrank the machine</td><td>Confirmed faces and named clusters are never overwritten when recognition or clustering runs again. Albums and counts are derived and rebuilt. <span class="prov">READ</span></td></tr>
+          <tr><td class="k">One process owns the file</td><td>The database opens in WAL mode, which SQLite's documentation says does not work over a network filesystem. A shared drive is therefore not a way to share a library. <span class="prov">READ</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ═════════════ 07 PIPELINE ═════════════ -->
+<section id="pipeline">
+  <div class="eyebrow voice-telemetry">07 · Pipeline</div>
+  <h2 class="voice-display">From a folder to player albums</h2>
+  <p class="lede">Work runs as a queue in the database, not in memory, so closing the app mid-import loses nothing. The number in each box is its priority: lower runs first.</p>
+  <div class="body">
+    <figure class="diagram" style="margin:0">
+      <div class="scroll">
+      <svg viewBox="0 0 960 284" role="img" aria-labelledby="p-t p-d">
+        <title id="p-t">Processing pipeline</title>
+        <desc id="p-d">Scan, index, analyse, recognise, cluster and albums run in order from a job queue in SQLite. A human review step sits across recognise, cluster and albums. Proxy generation runs last.</desc>
+        <text class="tg em" x="920" y="26" text-anchor="end">Human decisions: confirm · name · merge · split · never overwritten by a re-run</text>
+        <path class="rail seam" d="M486 34 H920"/>
+
+        <rect class="node built" x="30" y="52" width="130" height="78" rx="3"/><text x="42" y="76">Scan</text><text class="sub small" x="42" y="94">walk folder · hash</text><text class="sub small" x="42" y="108">insert media</text><text class="tg" x="42" y="123">Priority 10</text>
+        <rect class="node built" x="182" y="52" width="130" height="78" rx="3"/><text x="194" y="76">Index</text><text class="sub small" x="194" y="94">EXIF · orientation</text><text class="sub small" x="194" y="108">thumbnail</text><text class="tg" x="194" y="123">Priority 50</text>
+        <rect class="node built" x="334" y="52" width="130" height="78" rx="3"/><text x="346" y="76">Analyse</text><text class="sub small" x="346" y="94">detect · align</text><text class="sub small" x="346" y="108">embed each face</text><text class="tg" x="346" y="123">Priority 100 / 120</text>
+        <rect class="node built" x="486" y="52" width="130" height="78" rx="3"/><text x="498" y="76">Recognise</text><text class="sub small" x="498" y="94">match against the</text><text class="sub small" x="498" y="108">player library</text><text class="tg" x="498" y="123">Priority 300</text>
+        <rect class="node built" x="638" y="52" width="130" height="78" rx="3"/><text x="650" y="76">Cluster</text><text class="sub small" x="650" y="94">group the unknown</text><text class="sub small" x="650" y="108">faces by person</text><text class="tg" x="650" y="123">Priority 400</text>
+        <rect class="node built" x="790" y="52" width="130" height="78" rx="3"/><text x="802" y="76">Albums</text><text class="sub small" x="802" y="94">players · pairs</text><text class="sub small" x="802" y="108">teams · group size</text><text class="tg" x="802" y="123">Priority 500</text>
+        <path class="edge" d="M160 91 H182"/><path class="edge" d="M312 91 H334"/><path class="edge" d="M464 91 H486"/><path class="edge" d="M616 91 H638"/><path class="edge" d="M768 91 H790"/>
+
+        <rect class="node built" x="30" y="160" width="738" height="112" rx="3"/>
+        <text x="46" y="184">Job queue · the <tspan style="font-family:var(--font-mono);font-weight:500;font-size:11px">jobs</tspan> table in SQLite</text>
+        <text class="sub" x="46" y="206">A worker claims a job with one UPDATE … RETURNING, so two workers cannot take the same one.</text>
+        <text class="sub" x="46" y="224">A job gets 3 attempts. Anything left "running" by a crash is re-queued at the next launch.</text>
+        <text class="sub" x="46" y="242">If models or FFmpeg are missing the job is BLOCKED: it waits, without spending an attempt.</text>
+        <text class="tg" x="46" y="262">At most 2 background workers · inference threads capped at 4</text>
+        <rect class="node built" x="790" y="160" width="130" height="78" rx="3"/><text x="802" y="184">Proxy</text><text class="sub small" x="802" y="202">video preview</text><text class="sub small" x="802" y="216">for review</text><text class="tg" x="802" y="231">Priority 600</text>
+        <path class="edge plain" d="M855 130 V160"/>
+      </svg>
+      </div>
+      <figcaption><span class="voice-telemetry">Fig 4 · Pipeline</span><span class="n">Analyse runs at 100 for photos and 120 for video. Priorities, retry and concurrency limits read from the code <span class="prov">READ</span>.</span></figcaption>
+    </figure>
+
+    <div class="tablewrap">
+      <table>
+        <caption class="sr-only">Measured inference speed</caption>
+        <thead><tr><th>Step</th><th>CPU</th><th>GPU (DirectML)</th><th>Gain</th></tr></thead>
+        <tbody>
+          <tr><td class="k">Face detection</td><td>92 ms per image</td><td>36 ms per image</td><td>2.6×</td></tr>
+          <tr><td class="k">Face embedding</td><td>45 ms per face</td><td>5.9 ms per face</td><td>7.9×</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="muted">Measured on an RTX 3070 Ti on 10 Aug 2026 <span class="prov">MEASURED</span>. The GPU provider rejects a variable batch outright instead of slowing down, so on a GPU the embedder sends one face at a time; on the CPU, batching was worth about 5%. <span class="prov">MEASURED</span></p>
+  </div>
+</section>
+
+<!-- ═════════════ 08 IDENTITY ═════════════ -->
+<section id="identity">
+  <div class="eyebrow voice-telemetry">08 · Identity</div>
+  <h2 class="voice-display">Who may do what</h2>
+  <p class="lede">Sign-in and permissions come from SKWAD OS IAM. The application is registered as <b>its own service</b>, with its own sign-in app, its own agent key and its own action names. It shares nothing with SKWAD Wall except the platform.</p>
+  <div class="body">
+    <div class="callout">
+      <b class="head">Needs your call: the service name.</b> It becomes the prefix of every action and policy and cannot be changed cheaply. The working name is <code>organiser</code>. If this is turning into a platform that GrapiX and others share, a broader name may fit better. Access is decided for the whole application; shoots are one part of it, not a separate resource. <span class="prov">PLAN</span>
+    </div>
+
+    <div class="tablewrap">
+      <table>
+        <caption class="sr-only">Actions and where they are enforced</caption>
+        <thead><tr><th>Action</th><th>Gates</th><th>Enforced by</th></tr></thead>
+        <tbody>
+          <tr><td class="k"><code>organiser:ViewMedia</code></td><td>Browse shoots, albums, players, catalogues</td><td>The server edition: real. A standalone desktop: advisory.</td></tr>
+          <tr><td class="k"><code>organiser:EditMedia</code></td><td>Ingest, review, tag faces, groups, ratings</td><td>The server edition: real. A standalone desktop: advisory.</td></tr>
+          <tr><td class="k"><code>organiser:ExportMedia</code></td><td>Export folders</td><td>The server edition: real. A standalone desktop: advisory.</td></tr>
+          <tr><td class="k"><code>organiser:ManageSettings</code></td><td>Thresholds, models, clearing recognition data</td><td>The server edition: real. A standalone desktop: advisory.</td></tr>
+          <tr><td class="k"><code>organiser:PublishCatalogue</code></td><td>The backend signs a package</td><td><b>The backend, on every request.</b> Always real.</td></tr>
+          <tr><td class="k"><code>organiser:LoadCatalogue</code></td><td>The backend rewraps a key for a new device</td><td><b>The backend, on every request.</b> Always real.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="muted">One resource: <code>srn:organiser:&lt;tenant&gt;:app/&lt;id&gt;</code>, with the id set by backend configuration, never by a client. <span class="prov">PLAN</span></p>
+
+    <div class="callout note">
+      <b class="head">Advisory means exactly that.</b> On a standalone desktop the database is a file on the user's own computer, so a user who edits it directly can bypass the app's own restrictions. Only operations that pass through a server can be truly enforced. This is a property of the topology, not a flaw to patch.
+    </div>
+
+    <div class="tablewrap">
+      <table>
+        <caption class="sr-only">Sign-in by deployment mode</caption>
+        <thead><tr><th>Deployment</th><th>Where sign-in completes</th><th>Redirect</th><th>Status</th></tr></thead>
+        <tbody>
+          <tr><td class="k">NAS server edition</td><td>At the server, which is an ordinary web client of IAM</td><td>A normal https address on the server, as SKWAD Wall already uses</td><td><span class="tag plan">Plan</span></td></tr>
+          <tr><td class="k">Standalone desktop</td><td>On the computer, with no public address</td><td>No fixed port is allowed. The backend relays the code; the desktop redeems it with its own PKCE verifier, so the relay cannot.</td><td><span class="tag plan">Plan</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="muted">The relay design was chosen over a loopback port, an OS-chosen port and a custom URL scheme because the last two depend on IAM behaviour nobody has verified. IAM offers the authorization-code grant only, with PKCE and EdDSA tokens, and no refresh tokens, so renewing a session means signing in again. <span class="prov">READ</span></p>
+
+    <div class="grid two">
+      <div class="card"><h3>Offline</h3><p>After a sign-in, the last IAM decision stands for 7 days without contact, then an online sign-in is needed. There is no local password. <span class="prov">PLAN</span> <span class="tag open">Assumption to confirm</span></p></div>
+      <div class="card"><h3>Prerequisites only an IAM admin can do</h3><p>Register the sign-in app and its redirect addresses, create the backend's agent principal and key, and grant roles. None of this exists yet. <span class="prov">N·A</span></p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ═════════════ 09 TRUST ═════════════ -->
+<section id="trust">
+  <div class="eyebrow voice-telemetry">09 · Trust</div>
+  <h2 class="voice-display">What is protected, and from whom</h2>
+  <p class="lede">The model is simple: the originals and the biometric data stay where they were made, and what is shared travels encrypted.</p>
+  <div class="body">
+    <div class="tablewrap">
+      <table>
+        <caption class="sr-only">Assets and their protection</caption>
+        <thead><tr><th>Asset</th><th>Lives in</th><th>Leaves the machine?</th><th>Protection</th></tr></thead>
+        <tbody>
+          <tr><td class="k">Originals</td><td>NAS or disk</td><td>Only as an export copy</td><td>Read-only. Export refuses the source folder. <span class="prov">READ</span></td></tr>
+          <tr><td class="k">Face embeddings</td><td>Local SQLite</td><td>Never</td><td>Absent from the portable catalogue. <span class="prov">READ</span></td></tr>
+          <tr><td class="k">Boxes, landmarks, names</td><td>Catalogue packages</td><td>Yes, encrypted</td><td>XChaCha20-Poly1305 payload; HPKE key wrap per recipient; Ed25519 signature by the backend. <span class="prov">READ</span></td></tr>
+          <tr><td class="k">Offline passphrase</td><td>The publisher's head</td><td>No</td><td>Argon2id, at least 12 characters, as an extra recipient. <span class="prov">READ</span></td></tr>
+          <tr><td class="k">Device private key</td><td>OS keyring</td><td>Never</td><td>Windows Credential Manager or macOS Keychain. <span class="prov">READ</span></td></tr>
+          <tr><td class="k">IAM agent key</td><td>The backend only</td><td>Never to a client</td><td>A key file on the backend host. <span class="prov">PLAN</span></td></tr>
+          <tr><td class="k">Session token</td><td>The signed-in client</td><td>To the backend only</td><td>The backend takes the principal from the verified token, never from the request. <span class="prov">PLAN</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="callout note">
+      <b class="head">The backend can open every package it signs.</b> Publishing wraps the content key for the publisher's device and for the backend, so the backend can add new readers without the publisher present. That is key escrow by design. It is the right trade for a team, but it should be a stated property, not a surprise. <span class="prov">READ</span>
+    </div>
+
+    <div class="callout risk">
+      <b class="head">Model licence. Applies today.</b> The detector and embedder come from InsightFace's buffalo_l pack, which is reported to limit its pretrained models to non-commercial research. SKWAD is run by an esports organisation, so check the current licence before any commercial use. Either obtain a licence, or replace the models behind the two interfaces in <a href="#seams">Section 05</a> and re-measure. <span class="prov">READ</span> <span class="tag open">Needs your call</span>
+    </div>
+    <p class="muted">Biometric processing also needs consent, plus correction and deletion. The app has manual correction in review, and commands to clear one player's recognition data or all of it. <span class="prov">READ</span> Whether that meets a particular consent or deletion duty has not been assessed. <span class="prov">N·A</span></p>
+  </div>
+</section>
+
+<!-- ═════════════ 10 DEPLOYMENT ═════════════ -->
+<section id="deployment">
+  <div class="eyebrow voice-telemetry">10 · Deployment</div>
+  <h2 class="voice-display">Three ways to run it</h2>
+  <p class="lede">The same core runs in all of them. What changes is who owns the database, where sign-in completes, and what can be enforced.</p>
+  <div class="body">
+    <figure class="diagram" style="margin:0">
+      <div class="scroll">
+      <svg viewBox="0 0 960 330" role="img" aria-labelledby="d-t d-d">
+        <title id="d-t">Deployment modes</title>
+        <desc id="d-d">Three panels: a standalone desktop where the shell starts its own server on a free port; a NAS server edition where browsers connect to a server container that owns the database; and a team arrangement where desktops share encrypted catalogues through SKWAD Drive.</desc>
+        <rect class="band" x="10" y="10" width="300" height="310" rx="3"/><rect class="band" x="330" y="10" width="300" height="310" rx="3"/><rect class="band" x="650" y="10" width="300" height="310" rx="3"/>
+
+        <text class="zone" x="26" y="34">A · Standalone desktop</text>
+        <rect class="node built" x="30" y="48" width="260" height="46" rx="3"/><text x="44" y="68">Desktop shell</text><text class="sub small" x="44" y="84">window · keyring · supervisor</text>
+        <rect class="node seam" x="30" y="124" width="260" height="46" rx="3"/><text x="44" y="144">skwad-server on a free port</text><text class="sub small" x="44" y="160">loopback only · per-launch token</text>
+        <rect class="node built" x="30" y="200" width="260" height="46" rx="3"/><text x="44" y="220">SQLite on this computer</text><text class="sub small" x="44" y="236">the user owns the file</text>
+        <path class="edge" d="M160 94 V124"/><path class="edge" d="M160 170 V200"/>
+        <text class="tg" x="30" y="274">Permissions: advisory</text>
+        <text class="tg" x="30" y="290">Sign-in: backend relay</text>
+        <text class="tg" x="30" y="306">Works offline</text>
+
+        <text class="zone" x="346" y="34">B · NAS server edition</text>
+        <rect class="node seam" x="350" y="48" width="260" height="46" rx="3"/><text x="364" y="68">Browsers and desktops</text><text class="sub small" x="364" y="84">many people, one library</text>
+        <rect class="node seam" x="350" y="124" width="260" height="46" rx="3"/><text x="364" y="144">skwad-server, beside the NAS</text><text class="sub small" x="364" y="160">the single owner of the database</text>
+        <rect class="node built" x="350" y="200" width="125" height="46" rx="3"/><text class="small" x="362" y="220">SQLite</text><text class="sub small" x="362" y="236">server-side only</text>
+        <rect class="node ext" x="485" y="200" width="125" height="46" rx="3"/><text class="small" x="497" y="220">Originals</text><text class="sub small" x="497" y="236">read-only shares</text>
+        <path class="edge" d="M480 94 V124"/><path class="edge" d="M410 170 V200"/><path class="edge" d="M550 170 V200"/>
+        <text class="tg" x="350" y="274">Permissions: enforced</text>
+        <text class="tg" x="350" y="290">Sign-in: normal https redirect</text>
+        <text class="tg" x="350" y="306">Needs the network</text>
+
+        <text class="zone" x="666" y="34">C · Team, shared catalogues</text>
+        <rect class="node built" x="670" y="48" width="260" height="46" rx="3"/><text x="684" y="68">Desktops, each its own library</text><text class="sub small" x="684" y="84">publish and load .skwad packages</text>
+        <rect class="node built" x="670" y="124" width="260" height="46" rx="3"/><text x="684" y="144">skwad-backend</text><text class="sub small" x="684" y="160">signs and rewraps, checks IAM</text>
+        <rect class="node plan" x="670" y="200" width="260" height="46" rx="3"/><text x="684" y="220">SKWAD Drive</text><text class="sub small" x="684" y="236">holds encrypted packages</text>
+        <path class="edge" d="M800 94 V124"/><path class="edge plan" d="M800 170 V200"/>
+        <text class="tg" x="670" y="274">Publish and load: enforced</text>
+        <text class="tg" x="670" y="290">Embeddings never shared</text>
+        <text class="tg" x="670" y="306">Drive interface unknown</text>
+      </svg>
+      </div>
+      <figcaption><span class="voice-telemetry">Fig 5 · Deployment modes</span><span class="n">Mode A is how the server line's shell works today <span class="prov">READ</span>. B and C are planned <span class="prov">PLAN</span>.</span></figcaption>
+      <div class="legend">
+        <span><i></i>built</span><span><i class="plan"></i>planned or unknown</span><span><i class="seam"></i>built on the server line only</span><span><i class="ext"></i>existing storage</span>
+      </div>
+    </figure>
+
+    <div class="callout note">
+      <b class="head">No fixed ports.</b> Several applications run on one computer at once, so nothing may depend on a particular port. Tools ask the operating system for a free one and record it; the desktop shell does exactly this for its server. Two exceptions come from the framework, not new code: the development server is pinned to 1420 by Vite and Tauri, so two <code>npm run dev</code> copies clash, and the backend binds 8787 unless told otherwise. Release builds serve embedded assets and use no port. <span class="prov">READ</span>
+    </div>
+  </div>
+</section>
+
+<!-- ═════════════ 11 STORAGE ═════════════ -->
+<section id="storage">
+  <div class="eyebrow voice-telemetry">11 · Storage</div>
+  <h2 class="voice-display">SKWAD Drive</h2>
+  <p class="lede">Cloud storage already exists as drive.skwad.gg. Its code is not available, so nothing here may assume how it works. It is treated as an external dependency behind an interface.</p>
+  <div class="body">
+    <div class="grid two">
+      <div class="card">
+        <h3>Why it can be simple</h3>
+        <p>Catalogue packages are encrypted end to end before they leave the machine. Drive therefore only has to be durable and available; it never needs to be trusted with the contents. <span class="prov">READ</span></p>
+        <p>An interface of four operations would be enough: put a package, get it, list a library's packages, and remove one. <span class="prov">PLAN</span></p>
+      </div>
+      <div class="card">
+        <h3>What cannot be designed until it is known</h3>
+        <ul class="plain">
+          <li>How a caller signs in. If Drive uses the same IAM, the user's token can be reused. <span class="prov">N·A</span></li>
+          <li>Upload method and size limit. Packages can reach 512 MiB. <span class="prov">N·A</span></li>
+          <li>How files are identified and versioned. <span class="prov">N·A</span></li>
+          <li>Whether Drive's own permissions need to match IAM's. <span class="prov">N·A</span></li>
+        </ul>
+      </div>
+    </div>
+    <div class="callout">
+      <b class="head">Needs from you:</b> where Drive's code or API documentation can be read, and how it authenticates. Until then, no application work depends on it.
+    </div>
+  </div>
+</section>
+
+<!-- ═════════════ 12 DECISIONS ═════════════ -->
+<section id="decisions">
+  <div class="eyebrow voice-telemetry">12 · Decisions</div>
+  <h2 class="voice-display">What is settled and what is not</h2>
+  <p class="lede">Seven decisions are made. Five still need an answer, and one is deliberately deferred. Where Jev was asked, its verdict and confidence are shown; it informs the decision and does not make it.</p>
+  <div class="body">
+    <div class="tablewrap">
+      <table>
+        <caption class="sr-only">Architecture decisions</caption>
+        <thead><tr><th>#</th><th>Decision</th><th>Status</th><th>Basis</th></tr></thead>
+        <tbody>
+          <tr><td class="k">D1</td><td>One core, several front doors</td><td><span class="tag decided">Decided</span></td><td>Built on the server line. Reaching V2.0 depends on D2. <span class="prov">READ</span></td></tr>
+          <tr><td class="k">D2</td><td>How to bring the two lines together</td><td><span class="tag open">Open</span></td><td>34 conflicts, unproven build; Jev unsure (0.39). Decide by the compile spike in <a href="#lines">Section 04</a>. <span class="prov">MEASURED</span></td></tr>
+          <tr><td class="k">D3</td><td>The server owns the library database; never a shared drive</td><td><span class="tag decided">Decided</span></td><td>SQLite's WAL limit; Jev 1.00. <span class="prov">READ</span></td></tr>
+          <tr><td class="k">D4</td><td>IAM is the identity provider, as its own service</td><td><span class="tag decided">Decided</span></td><td>Your decision. The service name is open. <span class="prov">READ</span></td></tr>
+          <tr><td class="k">D5</td><td>The service name in IAM (<code>organiser</code> or broader)</td><td><span class="tag open">Open</span></td><td>Permanent once registered. <span class="prov">PLAN</span></td></tr>
+          <tr><td class="k">D6</td><td>Sign-in per deployment mode</td><td><span class="tag open">Open</span></td><td>Backend relay for standalone (Jev 1.00); https redirect for the server edition. IAM acceptance unverified. <span class="prov">PLAN</span></td></tr>
+          <tr><td class="k">D7</td><td>Local permission checks are advisory; publish and load are enforced</td><td><span class="tag decided">Decided</span></td><td>A property of the topology. <span class="prov">READ</span></td></tr>
+          <tr><td class="k">D8</td><td>Embeddings never leave the machine that made them</td><td><span class="tag decided">Decided</span></td><td>Built and tested. <span class="prov">READ</span></td></tr>
+          <tr><td class="k">D9</td><td>SKWAD Drive sits behind a BlobStore interface</td><td><span class="tag open">Open</span></td><td>Its API is unknown. <span class="prov">N·A</span></td></tr>
+          <tr><td class="k">D10</td><td>Face-model licence: obtain one, or swap the models</td><td><span class="tag open">Open</span></td><td>Reported non-commercial; needs a licence check. <span class="prov">READ</span></td></tr>
+          <tr><td class="k">D11</td><td>A shared AI service for other SKWAD apps</td><td><span class="tag defer">Deferred</span></td><td>No second consumer exists yet. Jev: extract later, 0.98. <span class="prov">READ</span></td></tr>
+          <tr><td class="k">D12</td><td>Team-scale datastore: PostgreSQL and pgvector when several people write at once</td><td><span class="tag decided">Decided</span> <span class="tag plan">Later</span></td><td>Keep SQLite until multi-writer is needed. <span class="prov">PLAN</span></td></tr>
+          <tr><td class="k">D13</td><td>GPU by default per operating system; CUDA is opt-in</td><td><span class="tag decided">Decided</span></td><td>7.9× on embedding; Apple Silicon is covered too. <span class="prov">MEASURED</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ═════════════ 13 ROADMAP ═════════════ -->
+<section id="roadmap">
+  <div class="eyebrow voice-telemetry">13 · Roadmap</div>
+  <h2 class="voice-display">What to do, in order</h2>
+  <p class="lede">The order follows the dependencies. Nothing after the first step is safe to start while the two lines are apart.</p>
+  <div class="body">
+    <div class="strip" aria-label="Phases"><span class="now">0 · Reconcile the lines</span><span class="next">1 · Identity crate and backend checks</span><span class="next">2 · Sign-in in each mode</span><span class="next">3 · Drive adapter</span><span class="next">4 · Team edition</span><span class="next">5 · Shared platform</span></div>
+    <div class="tablewrap">
+      <table>
+        <caption class="sr-only">Phases, prerequisites and exit criteria</caption>
+        <thead><tr><th>Phase</th><th>Needs</th><th>Done when</th></tr></thead>
+        <tbody>
+          <tr><td class="k">0 · Reconcile</td><td>Your answer on D2 (or the spike decides)</td><td>One line builds, <code>cargo test --workspace</code> and clippy pass, and the desktop launches against a real library.</td></tr>
+          <tr><td class="k">1 · Identity</td><td>D5, and the IAM admin steps</td><td><code>skwad-iam</code> verifies a token and asks IAM, tested against a mock; the backend replaces its shared token with per-user checks.</td></tr>
+          <tr><td class="k">2 · Sign-in</td><td>D6 verified against IAM</td><td>A user signs in through IAM in both modes; a denied user is refused at the backend.</td></tr>
+          <tr><td class="k">3 · Drive</td><td>Drive's API and sign-in (D9)</td><td>A package is published to Drive and loaded by a second user.</td></tr>
+          <tr><td class="k">4 · Team edition</td><td>Phases 0 to 2; the server running beside a NAS</td><td>Several people work in one library through the server, with permissions enforced.</td></tr>
+          <tr><td class="k">5 · Shared platform</td><td>A second application that needs the library</td><td>That application reads the library through the server's API and IAM.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout">
+      <b class="head">What this changes in the sign-in plan.</b> The earlier plan assumed one topology and put a relay in the backend. With a server edition, sign-in completes at the server and needs no relay there. The relay is only for the standalone desktop. Revise the plan after D2 and D5, not before.
+    </div>
+  </div>
+</section>
+
+<!-- ═════════════ 14 METHOD ═════════════ -->
+<section id="method">
+  <div class="eyebrow voice-telemetry">14 · Method</div>
+  <h2 class="voice-display">How this was checked</h2>
+  <p class="lede">Facts came from the code, not from earlier documents. The reviewers were measured before being believed.</p>
+  <div class="body">
+    <div class="grid two">
+      <div class="card">
+        <h3>Sources</h3>
+        <ul class="plain">
+          <li>Line counts, routes, tables and the fork, counted from git on 17 Nov 2026. <span class="prov">MEASURED</span></li>
+          <li>The dry-run merge, with <code>git merge-tree</code>, which changes nothing. <span class="prov">MEASURED</span></li>
+          <li>The test count, from a run of the workspace's library tests. <span class="prov">MEASURED</span></li>
+          <li>IAM's capabilities, from its public discovery document. <span class="prov">READ</span></li>
+          <li>The design system's tokens, fonts and logo, from <code>skwad-design</code>.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Reviewers, and how far to trust them</h3>
+        <p>Both answer yes, no and choice questions with probabilities. Each request includes questions with known answers. A reviewer that misses one is not trusted for that request.</p>
+        <p><b>Jev:</b> 14/14, 4/4, 4/4 and 5/5 controls. <b>Laya:</b> 10/14, 1/4, 1/4 and 2/5, and confidently wrong on several. Laya is a second opinion only.</p>
+      </div>
+    </div>
+    <div class="callout note">
+      <b class="head">Not verified.</b> That the merged result compiles; SKWAD Drive in any respect; IAM's written contract, and whether it accepts the redirect designs above; how long an IAM token lasts; the current text of InsightFace's licence; and how often shoots happen without a usable internet connection.
+    </div>
+  </div>
+</section>
+
+<footer class="doc voice-telemetry">SKWAD Media Organiser · Architecture · Rev 17 Nov 2026 · Built in the SKWAD design system</footer>
+</main>
+</div>
+</body>
+</html>

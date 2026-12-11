@@ -41,3 +41,7 @@ desktop.ini
 
 # Staged server binary for the installer (scripts/stage-server.mjs)
 apps/desktop/src-tauri/binaries/
+
+# Jev and Laya requests, screenshots and answers (see CLAUDE.md)
+.data/
+tools/jev/*.answers.json

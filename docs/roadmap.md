@@ -1,5 +1,7 @@
 # SKWAD Media Organiser product roadmap
 
+For the first office release, use the [current delivery plan](SKWAD-Media-Organiser-Handoff-rev3.md#9-first-office-release) and [office architecture](architecture/SKWAD-Consolidated-Architecture-Video-Intelligence-corrected.md#first-office-release-architecture). This document records earlier planning.
+
 ## Version strategy
 
 - **1.0.0 — Local workflow baseline:** the current desktop product described

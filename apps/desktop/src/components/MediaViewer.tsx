@@ -279,7 +279,7 @@ export function MediaViewer(props: { mediaId: number; preferVideoFaces?: boolean
   }
 
   return (
-    <div className="viewer-backdrop">
+    <div className="viewer-backdrop dark">
       <div className="viewer-top">
         <div>
           <strong>{item.filename}</strong>{' '}
@@ -290,7 +290,7 @@ export function MediaViewer(props: { mediaId: number; preferVideoFaces?: boolean
             {item.pickState !== 'none' ? ` · ${item.pickState}` : ''}
           </span>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           {item.mediaType === 'photo' && (
             <>
               <button

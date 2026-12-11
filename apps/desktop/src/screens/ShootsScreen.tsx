@@ -192,14 +192,14 @@ function ShootCard({
           {formatCount(shoot.personCount)} players
           {shoot.unknownClusterCount > 0 && ` · ${shoot.unknownClusterCount} unknown`}
           {shoot.failedJobs > 0 && (
-            <span style={{ color: 'var(--error)' }}> · {shoot.failedJobs} failed</span>
+            <span style={{ color: 'var(--danger)' }}> · {shoot.failedJobs} failed</span>
           )}
         </span>
         <span className="hint">{formatDate(shoot.createdAt)}</span>
         {timing && <span className="hint">Processed: {timing}</span>}
       </div>
       <div
-        style={{ display: 'flex', gap: 6, marginTop: 10 }}
+        style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10 }}
         onClick={(e) => e.stopPropagation()}
       >
         <button className="small" onClick={() => openShoot(shoot.id)}>
@@ -288,7 +288,7 @@ function NewShootModal({ onClose }: { onClose: () => void }) {
     <Modal title="New Shoot" onClose={onClose}>
       <label className="field">
         <span>Source folder</span>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           <input
             style={{ flex: 1 }}
             value={folder}
@@ -310,7 +310,7 @@ function NewShootModal({ onClose }: { onClose: () => void }) {
         Files are indexed in place — nothing is moved, renamed or modified. Scanning and face
         detection start immediately in the background.
       </div>
-      {error && <div style={{ color: 'var(--error)', fontSize: 13 }}>{error}</div>}
+      {error && <div style={{ color: 'var(--danger)', fontSize: 13 }}>{error}</div>}
       <div className="buttons">
         <button onClick={onClose}>Cancel</button>
         <button className="primary" disabled={busy || !name.trim() || !folder.trim()} onClick={create}>
