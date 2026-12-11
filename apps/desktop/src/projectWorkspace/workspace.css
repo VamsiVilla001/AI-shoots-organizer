@@ -59,7 +59,7 @@
 
 /* ---- cards ------------------------------------------------------------------ */
 .pw-card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; }
-.pw-cover-card { flex-direction: column; align-items: stretch; justify-content: flex-start; height: auto; padding: 0; overflow: hidden; color: var(--card-foreground); background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-card); text-align: left; white-space: normal; font-weight: 500; }
+.pw-cover-card { position: relative; display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; height: auto; padding: 0; overflow: hidden; color: var(--card-foreground); background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-card); text-align: left; white-space: normal; font-weight: 500; }
 .pw-cover-card:hover:not(:disabled) { background: var(--card); border-color: var(--border-strong); }
 .pw-cover { display: flex; align-items: center; justify-content: center; aspect-ratio: 16 / 9; overflow: hidden; background: var(--secondary); }
 .pw-cover img { width: 100%; height: 100%; object-fit: cover; }

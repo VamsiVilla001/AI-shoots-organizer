@@ -59,6 +59,7 @@ function ConnectedApp() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
+    document.documentElement.classList.toggle('dark', theme === 'dark')
   }, [theme])
 
   // Asked before anything else. When the library database could not be opened

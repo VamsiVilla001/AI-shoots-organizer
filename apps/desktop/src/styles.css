@@ -4,71 +4,15 @@
 
 @import './design-system.css';
 
-/* Dark palette: applied automatically when the OS prefers dark and the user
- * has not explicitly chosen a theme, and always when they have chosen dark
- * (the [data-theme="dark"] block below wins in both directions). The
- * always-dark media-preview tokens (--live-*) are unchanged — they are a
- * deliberate bounded canvas for accurate evaluation, not a theme. */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) {
-    color-scheme: dark;
-    --cream: #f3ede4;
-    --ink: #1b0c10;
-    --cocoa: #28110c;
-    --background: #1b0c10;
-    --foreground: #f3ede4;
-    --card: #28191d;
-    --secondary: #332527;
-    --muted-foreground: #a19793;
-    --input: #46363a;
-    --border: #3e3032;
-    --ember: #f15a29;
-    --ember-deep: #c64a22;
-    --ember-bright: #f27f58;
-    --ember-tint: #411a14;
-    --ok: #4caf82;
-    --ok-tint: #1c2f24;
-    --warn: #d9a53c;
-    --warn-tint: #332912;
-    --error: #e08175;
-    --danger-tint: #3a201d;
-    --chart-2: #9c9484;
-    --chart-3: #6fb0a4;
-    --chart-4: #b090ba;
-    --chart-5: #d4bd6e;
-    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.35);
-    --shadow-pop: 0 4px 16px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4);
-  }
-}
-
-:root[data-theme='dark'] {
-  color-scheme: dark;
-  --cream: #f3ede4;
-  --ink: #1b0c10;
-  --cocoa: #28110c;
-  --background: #1b0c10;
-  --foreground: #f3ede4;
-  --card: #28191d;
-  --secondary: #332527;
-  --muted-foreground: #a19793;
-  --input: #46363a;
-  --border: #3e3032;
-  --ember: #f15a29;
-  --ember-deep: #c64a22;
-  --ember-bright: #f27f58;
-  --ember-tint: #411a14;
-  --ok: #4caf82;
-  --ok-tint: #1c2f24;
-  --warn: #d9a53c;
-  --warn-tint: #332912;
-  --error: #e08175;
-  --danger-tint: #3a201d;
-  --chart-2: #9c9484;
-  --chart-3: #6fb0a4;
-  --chart-4: #b090ba;
-  --chart-5: #d4bd6e;
-  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.35);
-  --shadow-pop: 0 4px 16px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4);
+/* Legacy team-server components share the desktop design tokens. */
+:root {
+  --bg-raised: var(--card);
+  --bg-hover: var(--secondary);
+  --text: var(--foreground);
+  --text-dim: var(--muted-foreground);
+  --accent-soft: var(--ember-tint);
+  --error: var(--destructive);
+  --radius: var(--radius-md);
 }
 
 
