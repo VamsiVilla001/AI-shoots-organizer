@@ -333,6 +333,19 @@ pub fn for_media(conn: &mut dyn Db, media_id: i64) -> Result<Vec<Face>> {
     .collect()
 }
 
+/// The detected faces of one file whose player a person confirmed: what a
+/// re-analysis carries over to the faces that replace them.
+pub fn confirmed_detected_for_media(conn: &mut dyn Db, media_id: i64) -> Result<Vec<Face>> {
+    conn.rows(
+        "SELECT * FROM faces WHERE media_id = $1 AND source != 'manual'
+            AND assignment = 'confirmed' AND person_id IS NOT NULL",
+        params![media_id],
+    )?
+    .iter()
+    .map(map)
+    .collect()
+}
+
 /// The review workspace query, joined with the media and names it needs.
 pub fn query(conn: &mut dyn Db, q: &FaceQuery) -> Result<Vec<FaceWithContext>> {
     let mut sql = String::from(

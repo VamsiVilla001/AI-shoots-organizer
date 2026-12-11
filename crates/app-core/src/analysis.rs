@@ -8,8 +8,11 @@
 //! JSON (the review frames as separate byte uploads) and the server applies
 //! it exactly as it would its own.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
-use skwad_database::models::{BoundingBox, Media, MediaType, NewFace, ProcessingStatus};
+
+use skwad_database::models::{BoundingBox, Face, Media, MediaType, NewFace, ProcessingStatus};
 use skwad_database::client::Db;
 use skwad_database::repo::{faces, jobs, media as media_repo, video as video_repo};
 use skwad_database::{Database, DbError};
@@ -129,6 +132,7 @@ pub fn write_analysis(conn: &mut dyn Db, item: &Media, output: &AnalysisOutput) 
         }
     }
 
+    let confirmed = faces::confirmed_detected_for_media(conn, item.id)?;
     faces::delete_for_media(conn, item.id)?;
     if is_video {
         video_repo::delete_for_media(conn, item.id)?;
@@ -137,6 +141,7 @@ pub fn write_analysis(conn: &mut dyn Db, item: &Media, output: &AnalysisOutput) 
     for at in &output.sample_times {
         video_repo::insert_sample_frame(conn, item.id, *at)?;
     }
+    let mut inserted = Vec::with_capacity(output.faces.len());
     for face in &output.faces {
         let face_id = faces::insert(
             conn,
@@ -158,11 +163,65 @@ pub fn write_analysis(conn: &mut dyn Db, item: &Media, output: &AnalysisOutput) 
         if let Some(at) = face.frame_time {
             video_repo::insert(conn, item.id, None, Some(face_id), at, face.detection_confidence)?;
         }
+        inserted.push((face_id, face));
+    }
+    let mut carried = Vec::new();
+    for (face_id, old) in carry_over(&confirmed, &inserted) {
+        if let Some(person_id) = old.person_id {
+            faces::assign(conn, face_id, person_id, old.recognition_confidence)?;
+            carried.push(face_id);
+        }
+    }
+    if is_video && !carried.is_empty() {
+        video_repo::sync_face_people(conn, &carried)?;
     }
 
     media_repo::set_status(conn, item.id, ProcessingStatus::Analysed, None)?;
     media_repo::refresh_face_count(conn, item.id)?;
     Ok(())
+}
+
+/// How much a new box must overlap a confirmed old one (intersection over
+/// union) to be taken as the same face.
+const CARRY_OVER_IOU: f32 = 0.5;
+
+/// Pairs each confirmed old face with the new face that overlaps it most, in
+/// the same frame, one new face per old face, best overlaps first.
+fn carry_over<'a>(confirmed: &'a [Face], inserted: &[(i64, &FaceRecord)]) -> Vec<(i64, &'a Face)> {
+    let rect = |b: &BoundingBox| skwad_face_detection::Rect {
+        x1: b.x as f32,
+        y1: b.y as f32,
+        x2: (b.x + b.w) as f32,
+        y2: (b.y + b.h) as f32,
+    };
+    let same_frame = |a: Option<f64>, b: Option<f64>| match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => (a - b).abs() < 1e-3,
+        _ => false,
+    };
+    let mut pairs = Vec::new();
+    for old in confirmed {
+        for (face_id, new) in inserted {
+            let overlap = rect(&old.bbox).iou(&rect(&new.bbox));
+            if overlap >= CARRY_OVER_IOU && same_frame(old.frame_time, new.frame_time) {
+                pairs.push((overlap, old, *face_id));
+            }
+        }
+    }
+    pairs.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let (mut used_old, mut used_new) = (HashSet::new(), HashSet::new());
+    pairs
+        .into_iter()
+        .filter(|(_, old, face_id)| {
+            let free = !used_old.contains(&old.id) && !used_new.contains(face_id);
+            if free {
+                used_old.insert(old.id);
+                used_new.insert(*face_id);
+            }
+            free
+        })
+        .map(|(_, old, face_id)| (face_id, old))
+        .collect()
 }
 
 /// The file-system half, run only after the database committed: the video's
@@ -332,6 +391,115 @@ mod tests {
             frames_analysed: 1,
             ..Default::default()
         }
+    }
+
+    fn face_at(x: f64, y: f64, frame_time: Option<f64>) -> FaceRecord {
+        FaceRecord {
+            bbox: BoundingBox { x, y, w: 0.2, h: 0.2 },
+            landmarks: None,
+            detection_confidence: 0.9,
+            embedding: Some(vec![0.5, 0.5]),
+            quality: 0.7,
+            frame_time,
+        }
+    }
+
+    fn faces_out(faces: Vec<FaceRecord>) -> AnalysisOutput {
+        AnalysisOutput {
+            faces,
+            embedder_key: "model-a".into(),
+            frames_analysed: 1,
+            ..Default::default()
+        }
+    }
+
+    /// Task 06: a re-analysis replaces the detected faces, and a player a
+    /// person confirmed stays on the new face that overlaps the old one.
+    /// Suggestions are not carried: recognition makes those again.
+    #[test]
+    fn a_reanalysis_keeps_confirmed_players_on_overlapping_faces() {
+        let db = Database::open_test().unwrap();
+        let item = photo_row(&db);
+        let mut conn = db.conn().unwrap();
+        let alice = skwad_database::repo::people::get_or_create(&mut conn, "Alice", None).unwrap();
+        let bob = skwad_database::repo::people::get_or_create(&mut conn, "Bob", None).unwrap();
+
+        write_analysis(&mut conn, &item, &faces_out(vec![face_at(0.1, 0.1, None), face_at(0.6, 0.1, None)])).unwrap();
+        let before = faces::for_media(&mut conn, item.id).unwrap();
+        let left = before.iter().find(|f| f.bbox.x < 0.5).unwrap().id;
+        let right = before.iter().find(|f| f.bbox.x > 0.5).unwrap().id;
+        faces::assign(&mut conn, left, alice.id, Some(0.8)).unwrap();
+        faces::set_suggestion(&mut conn, right, bob.id, 0.7).unwrap();
+
+        // Slightly shifted boxes, as a new detector run gives, plus a new face.
+        let again = vec![face_at(0.12, 0.11, None), face_at(0.61, 0.1, None), face_at(0.1, 0.6, None)];
+        write_analysis(&mut conn, &item, &faces_out(again)).unwrap();
+
+        let after = faces::for_media(&mut conn, item.id).unwrap();
+        assert_eq!(after.len(), 3);
+        assert!(after.iter().all(|f| f.id != left), "the faces were replaced");
+        let carried = after.iter().find(|f| (f.bbox.x - 0.12).abs() < 1e-9).unwrap();
+        assert_eq!((carried.person_id, carried.assignment.as_str()), (Some(alice.id), "confirmed"));
+        for other in after.iter().filter(|f| f.id != carried.id) {
+            assert_eq!((other.person_id, other.assignment.as_str()), (None, "unassigned"), "{other:?}");
+        }
+    }
+
+    /// Two confirmed faces both overlap the same new face. The closer one takes
+    /// it, and the other still gets its own next-best new face.
+    #[test]
+    fn each_confirmation_lands_on_its_own_face_when_boxes_compete() {
+        let db = Database::open_test().unwrap();
+        let item = photo_row(&db);
+        let mut conn = db.conn().unwrap();
+        let alice = skwad_database::repo::people::get_or_create(&mut conn, "Alice", None).unwrap();
+        let bob = skwad_database::repo::people::get_or_create(&mut conn, "Bob", None).unwrap();
+
+        write_analysis(&mut conn, &item, &faces_out(vec![face_at(0.10, 0.1, None), face_at(0.14, 0.1, None)])).unwrap();
+        for face in faces::for_media(&mut conn, item.id).unwrap() {
+            let person = if face.bbox.x < 0.12 { alice.id } else { bob.id };
+            faces::assign(&mut conn, face.id, person, None).unwrap();
+        }
+
+        // Alice's old box overlaps the first new box most (0.90); Bob's overlaps
+        // it too (0.74) but must fall back to the second (0.54).
+        write_analysis(&mut conn, &item, &faces_out(vec![face_at(0.11, 0.1, None), face_at(0.20, 0.1, None)])).unwrap();
+
+        let after = faces::for_media(&mut conn, item.id).unwrap();
+        let person_at = |x: f64| after.iter().find(|f| (f.bbox.x - x).abs() < 1e-9).unwrap().person_id;
+        assert_eq!(person_at(0.11), Some(alice.id));
+        assert_eq!(person_at(0.20), Some(bob.id));
+    }
+
+    /// A box that moved too far, or a face from another moment of a video, is
+    /// a different face: the confirmation is not guessed onto it.
+    #[test]
+    fn a_confirmation_is_not_carried_to_a_face_that_barely_overlaps_or_is_from_another_frame() {
+        let db = Database::open_test().unwrap();
+        let item = video_row(&db);
+        let mut conn = db.conn().unwrap();
+        let alice = skwad_database::repo::people::get_or_create(&mut conn, "Alice", None).unwrap();
+
+        write_analysis(&mut conn, &item, &faces_out(vec![face_at(0.1, 0.1, Some(2.0))])).unwrap();
+        let old = faces::for_media(&mut conn, item.id).unwrap()[0].id;
+        faces::assign(&mut conn, old, alice.id, None).unwrap();
+
+        // Same box at 7 s, and a box shifted by half its width at 2 s.
+        let again = vec![face_at(0.1, 0.1, Some(7.0)), face_at(0.2, 0.1, Some(2.0))];
+        write_analysis(&mut conn, &item, &faces_out(again)).unwrap();
+
+        let after = faces::for_media(&mut conn, item.id).unwrap();
+        assert_eq!(after.len(), 2);
+        assert!(after.iter().all(|f| f.person_id.is_none() && f.assignment == "unassigned"), "{after:?}");
+
+        // A third pass finds the face again at 2 s: carried, and the video's
+        // timeline shows the player without waiting for recognition.
+        let old = after.iter().find(|f| f.frame_time == Some(2.0)).unwrap().id;
+        faces::assign(&mut conn, old, alice.id, None).unwrap();
+        write_analysis(&mut conn, &item, &faces_out(vec![face_at(0.21, 0.1, Some(2.0))])).unwrap();
+        let timeline = video_repo::for_media(&mut conn, item.id).unwrap();
+        assert_eq!(timeline.len(), 1);
+        assert_eq!(timeline[0].person_id, Some(alice.id));
     }
 
     /// Task 06: every database write of a re-analysis happens in the caller's
