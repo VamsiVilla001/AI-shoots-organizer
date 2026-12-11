@@ -22,7 +22,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use serde::Deserialize;
-use skwad_app_core::analysis::apply_analysis;
+use skwad_app_core::analysis::apply_analysis_for_job;
 use skwad_app_core::events;
 use skwad_app_core::models::{ModelRegistry, ModelRole, ModelStatus};
 use skwad_app_core::work_api::*;
@@ -315,8 +315,9 @@ pub async fn artifact(
     .await
 }
 
-/// `POST /api/work/{id}/result` — applies the analysis and settles the job,
-/// in that order, under the lease.
+/// `POST /api/work/{id}/result` — applies the analysis and settles the job
+/// in one transaction, under the lease. A result whose lease has moved on
+/// writes nothing.
 pub async fn result(
     State(state): State<Arc<ServerState>>,
     Extension(machine): Extension<Machine>,
@@ -330,12 +331,13 @@ pub async fn result(
         let media = media_of(&mut conn, &job)?;
         drop(conn);
 
-        let outcome = apply_analysis(&core.db, &core.video_frames, &media, request.output)
-            .map_err(|error| ApiError::internal(format!("could not store the analysis: {error}")))?;
+        let outcome =
+            apply_analysis_for_job(&core.db, &core.video_frames, &media, request.output, job.id, &request.token)
+                .map_err(|error| ApiError::internal(format!("could not store the analysis: {error}")))?;
 
-        let mut conn = core.db.conn()?;
-        let settled = jobs::complete(&mut conn, job.id, &request.token)?;
-        if settled {
+        let settled = outcome.is_some();
+        if let Some(outcome) = outcome {
+            let mut conn = core.db.conn()?;
             settle_telemetry(&mut conn, &job, true);
             tracing::info!(
                 job = job.id,
@@ -345,7 +347,7 @@ pub async fn result(
                 "analysis received from a remote worker"
             );
         } else {
-            tracing::warn!(job = job.id, machine = %machine.name, "result arrived after the lease lapsed");
+            tracing::warn!(job = job.id, machine = %machine.name, "result arrived after the lease lapsed; nothing stored");
         }
         Ok(Json(SettleResponse { settled }))
     })
