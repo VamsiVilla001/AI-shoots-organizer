@@ -1289,3 +1289,236 @@ async fn an_export_folder_is_checked_against_the_output_roots() {
     assert_eq!(roots.len(), 1);
     assert!(roots[0]["path"].as_str().unwrap().ends_with("sorted"), "{roots:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Task 07: a second editor must not silently overwrite the first.
+// ---------------------------------------------------------------------------
+
+/// One shoot with one detected face and two players, made straight in the
+/// database the way an analysis would have left them. Returns
+/// `(shoot_id, face_id, first_player_id, second_player_id)`.
+fn seed_one_face(h: &Harness) -> (i64, i64, i64, i64) {
+    use skwad_database::models::{BoundingBox, MediaType, NewFace, NewMedia};
+    use skwad_database::repo::{faces, media, people, shoots};
+    let core = Arc::clone(&h.state().core);
+    on_thread(move || {
+        let mut conn = core.db.conn().unwrap();
+        let shoot = shoots::create(&mut conn, "BGMS Finals", "C:\\raw").unwrap();
+        let file = media::upsert(
+            &mut conn,
+            &NewMedia {
+                shoot_id: shoot.id,
+                path: "C:\\raw\\a.jpg".into(),
+                filename: "a.jpg".into(),
+                media_type: MediaType::Photo,
+                extension: "jpg".into(),
+                file_size: 10,
+                content_key: "k".into(),
+                captured_at: None,
+                normalized_relative_path: None,
+            },
+        )
+        .unwrap();
+        let face = faces::insert(
+            &mut conn,
+            &NewFace {
+                media_id: file,
+                shoot_id: shoot.id,
+                bbox: BoundingBox { x: 0.1, y: 0.1, w: 0.2, h: 0.2 },
+                landmarks: None,
+                detection_confidence: 0.9,
+                embedding: None,
+                quality: None,
+                frame_time: None,
+                crop_path: None,
+                model_key: None,
+            },
+        )
+        .unwrap();
+        let first = people::get_or_create(&mut conn, "Jonathan", None).unwrap().id;
+        let second = people::get_or_create(&mut conn, "Mavi", None).unwrap().id;
+        (shoot.id, face, first, second)
+    })
+}
+
+/// What one editor's screen holds for the face: the face as `list_faces`
+/// returns it, including the revision to send back with a save.
+async fn face_as_seen(h: &Harness, token: &str, shoot_id: i64, face_id: i64) -> serde_json::Value {
+    let response = h
+        .app
+        .clone()
+        .oneshot(invoke("list_faces", serde_json::json!({ "query": { "shootId": shoot_id } }), Some(token)))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    body_json(response)
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["id"] == face_id)
+        .cloned()
+        .expect("the face is listed")
+}
+
+fn assign_with(face_id: i64, player: i64, seen: Option<i64>, token: &str) -> Request<Body> {
+    let mut args = serde_json::json!({ "faceIds": [face_id], "personId": player });
+    if let Some(revision) = seen {
+        args["expectedRevisions"] = serde_json::json!([{ "kind": "face", "id": face_id, "revision": revision }]);
+    }
+    invoke("assign_faces", args, Some(token))
+}
+
+#[tokio::test]
+async fn a_second_editor_who_read_the_same_revision_is_told_to_reload_and_can_then_apply_deliberately() {
+    let h = harness();
+    add_user(&h, "editor-a@example.com", "correct horse battery", skwad_app_core::api::UserRole::Member);
+    add_user(&h, "editor-b@example.com", "another password", skwad_app_core::api::UserRole::Member);
+    let a = token_for(&h, "editor-a@example.com", "correct horse battery").await;
+    let b = token_for(&h, "editor-b@example.com", "another password").await;
+    let (shoot, face, jonathan, mavi) = seed_one_face(&h);
+
+    // Both open the same face at the same revision.
+    let seen_by_a = face_as_seen(&h, &a, shoot, face).await;
+    let seen_by_b = face_as_seen(&h, &b, shoot, face).await;
+    let revision = seen_by_a["editRevision"].as_i64().expect("a revision is sent");
+    assert_eq!(seen_by_b["editRevision"].as_i64(), Some(revision));
+
+    // The first save lands.
+    let first = h.app.clone().oneshot(assign_with(face, jonathan, Some(revision), &a)).await.unwrap();
+    assert_eq!(first.status(), StatusCode::OK);
+
+    // The second, made from the same revision, is refused and writes nothing.
+    let second = h.app.clone().oneshot(assign_with(face, mavi, Some(revision), &b)).await.unwrap();
+    assert_eq!(second.status(), StatusCode::PRECONDITION_FAILED);
+    let message = body_json(second).await["message"].as_str().unwrap().to_string();
+    assert!(message.contains("someone else changed"), "{message}");
+    assert!(message.contains("face"), "it says what changed: {message}");
+    assert!(message.contains("Reload"), "it says what to do: {message}");
+    let after_refusal = face_as_seen(&h, &b, shoot, face).await;
+    assert_eq!(after_refusal["personId"], jonathan, "the first editor's correction is still there");
+
+    // B reloads, sees the saved correction, and chooses to replace it.
+    let reloaded = after_refusal["editRevision"].as_i64().unwrap();
+    assert!(reloaded > revision, "the revision moved when A saved");
+    let deliberate = h.app.clone().oneshot(assign_with(face, mavi, Some(reloaded), &b)).await.unwrap();
+    assert_eq!(deliberate.status(), StatusCode::OK);
+
+    // A fresh client sees the value that was chosen on purpose.
+    let fresh = face_as_seen(&h, &a, shoot, face).await;
+    assert_eq!(fresh["personId"], mavi);
+}
+
+#[tokio::test]
+async fn a_request_with_no_revision_is_accepted_and_one_sent_to_a_command_that_ignores_it_is_refused() {
+    let h = harness();
+    add_user(&h, "editor-a@example.com", "correct horse battery", skwad_app_core::api::UserRole::Member);
+    let a = token_for(&h, "editor-a@example.com", "correct horse battery").await;
+    let (shoot, face, jonathan, mavi) = seed_one_face(&h);
+
+    // An older build of the app names no revision: it still works, unguarded.
+    let revision = face_as_seen(&h, &a, shoot, face).await["editRevision"].as_i64().unwrap();
+    assert_eq!(h.app.clone().oneshot(assign_with(face, jonathan, None, &a)).await.unwrap().status(), StatusCode::OK);
+    // ...even over a revision that has since moved on.
+    assert_eq!(h.app.clone().oneshot(assign_with(face, mavi, None, &a)).await.unwrap().status(), StatusCode::OK);
+    assert!(face_as_seen(&h, &a, shoot, face).await["editRevision"].as_i64().unwrap() > revision);
+
+    // A revision sent to a command that never checks one would be a promise
+    // nothing keeps, so it is refused rather than quietly dropped.
+    let asked = h
+        .app
+        .clone()
+        .oneshot(invoke(
+            "list_faces",
+            serde_json::json!({
+                "query": { "shootId": shoot },
+                "expectedRevisions": [{ "kind": "face", "id": face, "revision": revision }],
+            }),
+            Some(&a),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(asked.status(), StatusCode::BAD_REQUEST);
+    assert!(body_json(asked).await["message"].as_str().unwrap().contains("expectedRevisions"));
+
+    // A face that no longer exists (replaced by a re-analysis) is a conflict,
+    // not a silent write onto nothing.
+    let gone = h.app.clone().oneshot(assign_with(face + 1000, jonathan, Some(0), &a)).await.unwrap();
+    assert_eq!(gone.status(), StatusCode::PRECONDITION_FAILED);
+}
+
+#[tokio::test]
+async fn of_several_saves_made_at_once_from_one_revision_exactly_one_lands() {
+    let h = harness();
+    add_user(&h, "editor-a@example.com", "correct horse battery", skwad_app_core::api::UserRole::Member);
+    let a = token_for(&h, "editor-a@example.com", "correct horse battery").await;
+    let (shoot, face, jonathan, mavi) = seed_one_face(&h);
+    let revision = face_as_seen(&h, &a, shoot, face).await["editRevision"].as_i64().unwrap();
+
+    let mut saves = tokio::task::JoinSet::new();
+    for n in 0..8 {
+        let app = h.app.clone();
+        let request = assign_with(face, if n % 2 == 0 { jonathan } else { mavi }, Some(revision), &a);
+        saves.spawn(async move { app.oneshot(request).await.unwrap().status() });
+    }
+    let mut landed = 0;
+    let mut refused = 0;
+    while let Some(status) = saves.join_next().await {
+        match status.unwrap() {
+            StatusCode::OK => landed += 1,
+            StatusCode::PRECONDITION_FAILED => refused += 1,
+            other => panic!("unexpected status {other}"),
+        }
+    }
+    assert_eq!((landed, refused), (1, 7), "the check and the write are one step, so only one save wins");
+}
+
+async fn call(h: &Harness, command: &str, args: serde_json::Value, token: &str) -> (StatusCode, serde_json::Value) {
+    let response = h.app.clone().oneshot(invoke(command, args, Some(token))).await.unwrap();
+    let status = response.status();
+    (status, body_json(response).await)
+}
+
+fn seen(kind: &str, id: i64, revision: i64) -> serde_json::Value {
+    serde_json::json!([{ "kind": kind, "id": id, "revision": revision }])
+}
+
+#[tokio::test]
+async fn a_stale_player_group_or_rating_is_refused_just_like_a_stale_face() {
+    let h = harness();
+    add_user(&h, "editor-a@example.com", "correct horse battery", skwad_app_core::api::UserRole::Member);
+    add_user(&h, "editor-b@example.com", "another password", skwad_app_core::api::UserRole::Member);
+    let a = token_for(&h, "editor-a@example.com", "correct horse battery").await;
+    let b = token_for(&h, "editor-b@example.com", "another password").await;
+    let (shoot, face, jonathan, _) = seed_one_face(&h);
+    let file = face_as_seen(&h, &a, shoot, face).await["mediaId"].as_i64().unwrap();
+
+    // A player: renamed by A, then B tries to change the team from the old picture.
+    let (_, people) = call(&h, "list_people", serde_json::json!({ "shootId": null }), &a).await;
+    let player = people.as_array().unwrap().iter().find(|p| p["id"] == jonathan).unwrap().clone();
+    let r = player["editRevision"].as_i64().unwrap();
+    let (status, _) = call(&h, "rename_person", serde_json::json!({ "personId": jonathan, "name": "Jonny", "expectedRevisions": seen("person", jonathan, r) }), &a).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, message) = call(&h, "update_person", serde_json::json!({ "personId": jonathan, "team": "Team B", "notes": null, "expectedRevisions": seen("person", jonathan, r) }), &b).await;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED);
+    assert!(message["message"].as_str().unwrap().contains("player"), "{message}");
+
+    // A group: a file put in by A makes B's rename from the old picture stale.
+    let (_, group) = call(&h, "create_group", serde_json::json!({ "shootId": shoot, "name": "Selects" }), &a).await;
+    let group_id = group["id"].as_i64().unwrap();
+    let r = group["editRevision"].as_i64().unwrap();
+    let (status, _) = call(&h, "add_media_to_group", serde_json::json!({ "shootId": shoot, "groupId": group_id, "groupName": null, "mediaIds": [file], "moveFiles": false, "expectedRevisions": seen("group", group_id, r) }), &a).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(&h, "rename_group", serde_json::json!({ "groupId": group_id, "name": "Best of", "expectedRevisions": seen("group", group_id, r) }), &b).await;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED);
+
+    // A rating: A rates, B's different rating from the old picture is refused and A's stays.
+    let (_, media) = call(&h, "get_media", serde_json::json!({ "mediaId": file }), &a).await;
+    let r = media["editRevision"].as_i64().unwrap();
+    let (status, _) = call(&h, "set_media_editorial", serde_json::json!({ "mediaIds": [file], "rating": 3, "pickState": null, "expectedRevisions": seen("media", file, r) }), &a).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(&h, "set_media_editorial", serde_json::json!({ "mediaIds": [file], "rating": 5, "pickState": null, "expectedRevisions": seen("media", file, r) }), &b).await;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED);
+    let (_, media) = call(&h, "get_media", serde_json::json!({ "mediaId": file }), &b).await;
+    assert_eq!(media["rating"], 3, "A's rating survived");
+}

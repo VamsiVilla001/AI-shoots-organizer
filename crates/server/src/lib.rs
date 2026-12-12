@@ -28,6 +28,7 @@ pub mod config;
 pub mod confine;
 pub mod error;
 pub mod fsbrowse;
+pub mod guard;
 pub mod health;
 pub mod mediaroutes;
 pub mod sse;
@@ -189,6 +190,7 @@ pub fn boot_with(config: ServerConfig, paths: AppPaths, db: Database) -> anyhow:
             events,
             auth_dir,
             started_at: std::time::Instant::now(),
+            edit_lock: std::sync::Mutex::new(()),
         }),
         workers,
     ))
@@ -387,9 +389,19 @@ async fn invoke(
         .await;
     }
 
+    // A save that names the revisions it saw is checked, and the check and the
+    // write happen under one lock; see `guard`.
+    let expected = guard::take_expected(&command, &mut args)?;
+    let guarded = guard::applies(&command);
     let name = command.clone();
     let dispatch_ctx = ctx.clone();
-    let outcome = blocking(move || Ok(api::dispatch(&dispatch_ctx, &name, args)?)).await;
+    let server = Arc::clone(&state);
+    let outcome = blocking(move || {
+        let _held = guarded.then(|| server.edit_lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+        guard::check(&server.core, &expected)?;
+        Ok(api::dispatch(&dispatch_ctx, &name, args)?)
+    })
+    .await;
     if let (Some(address), Err(error)) = (&guessing_from, &outcome) {
         // Not cleared by a later success: somebody with one real account
         // could otherwise sign in between guesses to wipe the count.

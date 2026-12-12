@@ -205,6 +205,39 @@ on Unix; Windows has no mode bits, so the directory is the thing to lock down).
 cookie, because `<img>` and `<video>` cannot send headers and media has to load
 without signing every URL.
 
+### Concurrent edits to confirmed work
+
+Two editors can open the same face, group or rating and save different things.
+Without a check the second silently replaces the first. Faces, players, groups
+and files each carry `editRevision`, which the database raises (triggers in
+`007_edit_revisions.sql`) whenever a column an editor owns really changes:
+a face's player or state, a player's name, team or notes, a group's name,
+folder name, notes or contents, a file's rating or pick. A thumbnail, a recount
+or writing back the same value does not count.
+
+A save may carry `expectedRevisions`, a list of `{kind, id, revision}` with
+`kind` one of `face`, `person`, `group`, `media`. If any of them has moved, or
+has been deleted or replaced by a re-analysis, nothing is written and the
+answer is **412** naming what changed. The editor reloads, sees what was saved,
+and applies their change again with the new revision if they still want it.
+
+- A save that names no revision is accepted as before, so an older build of
+  the app keeps working. It is also **not protected**: the desktop screens have
+  to send the revisions they read before anyone is covered.
+- `expectedRevisions` sent to a command that does not check it is refused with
+  400 rather than ignored.
+- The commands covered are the list in `crates/server/src/guard.rs`. Creating a
+  player or group is not covered, since a new thing has nothing to be stale
+  against. Tags and the `.skwad` catalogues are not covered yet.
+- The check and the write run under one lock inside the server process, so two
+  saves from the same revision cannot both pass. That is enough only while the
+  server is the one place editors' corrections are written. Another process
+  writing to the same database would bypass it.
+- Analysis workers are not stopped by it: a result delivered after an edit
+  replaces the file's detected faces. Confirmed players are carried over by box
+  overlap (task 06), and a stale face id from before the replacement shows up
+  as a 412.
+
 ### Verified
 
 Driven with `curl` against a running server, a temporary data directory and

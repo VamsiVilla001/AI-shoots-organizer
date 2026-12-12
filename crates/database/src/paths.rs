@@ -135,6 +135,7 @@ mod tests {
             rating: 0,
             pick_state: "none".into(),
             error: None,
+            edit_revision: 0,
         }
     }
 

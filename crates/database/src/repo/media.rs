@@ -44,6 +44,7 @@ fn map(row: &Row) -> Result<Media> {
         rating: get(row, "rating")?,
         pick_state: get(row, "pick_state")?,
         error: get(row, "error")?,
+        edit_revision: get(row, "edit_revision")?,
     })
 }
 
