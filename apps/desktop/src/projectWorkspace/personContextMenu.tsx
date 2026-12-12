@@ -43,7 +43,7 @@ export function PersonContextMenu({
   const run = (action: () => void) => { onClose(); action() }
 
   const clearRecognition = useMutation({
-    mutationFn: () => api.clearPersonRecognition(person.id),
+    mutationFn: () => api.clearPersonRecognition(person),
     onSuccess: () => {
       pushNotice({ level: 'success', message: `Recognition data for ${person.name} deleted.` })
       refresh()
@@ -52,7 +52,7 @@ export function PersonContextMenu({
   })
 
   const remove = useMutation({
-    mutationFn: () => api.deletePerson(person.id),
+    mutationFn: () => api.deletePerson(person),
     onSuccess: () => {
       pushNotice({ level: 'success', message: `${person.name} deleted.` })
       refresh()
@@ -111,7 +111,7 @@ function RenamePersonDialog({ person, onClose, onRenamed }: { person: PersonSumm
     <form onSubmit={async event => {
       event.preventDefault(); setBusy(true); setError('')
       try {
-        await api.renamePerson(person.id, name.trim())
+        await api.renamePerson(person, name.trim())
         onRenamed()
         pushNotice({ level: 'success', message: `Renamed to ${name.trim()}.` })
         onClose()
@@ -149,7 +149,7 @@ function MergePersonDialog({ person, all, onClose, onMerged }: { person: PersonS
       <button className="primary" disabled={busy || !targetId} onClick={async () => {
         setBusy(true); setError('')
         try {
-          const moved = await api.mergePeople(Number(targetId), person.id)
+          const moved = await api.mergePeople(options.find(p => p.id === Number(targetId)) ?? { id: Number(targetId) }, person)
           onMerged()
           pushNotice({ level: 'success', message: `Merged — ${moved} faces moved.` })
           onClose()

@@ -151,7 +151,7 @@ function GroupsBody({ shootId }: { shootId: number }) {
     mutationFn: (args: { group?: Group; name?: string; mediaIds: number[]; move: boolean }) =>
       api.addMediaToGroup({
         shootId,
-        groupId: args.group?.id ?? null,
+        group: args.group ?? null,
         groupName: args.name ?? null,
         mediaIds: args.mediaIds,
         moveFiles: args.move,
@@ -172,8 +172,8 @@ function GroupsBody({ shootId }: { shootId: number }) {
   })
 
   const removeFromGroup = useMutation({
-    mutationFn: (args: { groupId: number; mediaIds: number[] }) =>
-      api.removeMediaFromGroup(args.groupId, args.mediaIds),
+    mutationFn: (args: { group: Group; mediaIds: number[] }) =>
+      api.removeMediaFromGroup(args.group, args.mediaIds),
     onSuccess: (removed) => {
       pushNotice({ level: 'success', message: `${formatCount(removed)} file(s) taken out of the group.` })
       setSelected(new Set())
@@ -447,7 +447,7 @@ function GroupsBody({ shootId }: { shootId: number }) {
               }
               onRemove={() =>
                 activeGroup &&
-                removeFromGroup.mutate({ groupId: activeGroup.id, mediaIds: [...selected] })
+                removeFromGroup.mutate({ group: activeGroup, mediaIds: [...selected] })
               }
               onClear={() => setSelected(new Set())}
             />
@@ -620,10 +620,11 @@ function EditGroupModal(props: {
 
   const save = useMutation({
     mutationFn: async () => {
-      if (name.trim() && name.trim() !== props.group.name) {
-        await api.renameGroup(props.group.id, name.trim())
+      let group = props.group
+      if (name.trim() && name.trim() !== group.name) {
+        group = await api.renameGroup(group, name.trim())
       }
-      await api.updateGroup(props.group.id, folder.trim() || null, notes.trim() || null)
+      await api.updateGroup(group, folder.trim() || null, notes.trim() || null)
     },
     onSuccess: () => {
       props.onChanged()
@@ -633,7 +634,7 @@ function EditGroupModal(props: {
   })
 
   const remove = useMutation({
-    mutationFn: () => api.deleteGroup(props.group.id),
+    mutationFn: () => api.deleteGroup(props.group),
     onSuccess: () => {
       pushNotice({
         level: 'success',
@@ -646,7 +647,7 @@ function EditGroupModal(props: {
   })
 
   const emptyIt = useMutation({
-    mutationFn: () => api.clearGroup(props.group.id),
+    mutationFn: () => api.clearGroup(props.group),
     onSuccess: (removed) => {
       pushNotice({ level: 'success', message: `${formatCount(removed)} file(s) taken out of the group.` })
       props.onChanged()

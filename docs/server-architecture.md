@@ -218,12 +218,20 @@ or writing back the same value does not count.
 A save may carry `expectedRevisions`, a list of `{kind, id, revision}` with
 `kind` one of `face`, `person`, `group`, `media`. If any of them has moved, or
 has been deleted or replaced by a re-analysis, nothing is written and the
-answer is **412** naming what changed. The editor reloads, sees what was saved,
-and applies their change again with the new revision if they still want it.
+answer is **412** naming what changed. The editor opens it again, sees what was
+saved, and applies their change with the new revision if they still want it.
+
+The screens send the revisions of what the editor was looking at: a dialog, what
+it held when it opened; a button, what was on screen when it was pressed. After
+every such save, refused or not, the screens read their lists again.
 
 - A save that names no revision is accepted as before, so an older build of
-  the app keeps working. It is also **not protected**: the desktop screens have
-  to send the revisions they read before anyone is covered.
+  the app keeps working. It is also **not protected**.
+- Some saves from the current screens name none: naming a group of unknown faces
+  (a cluster has no revision), adding to or taking from a collection whose
+  groups have not been read yet, and a selected file that is filtered out of
+  view. The desktop app working on its own library, with no server, checks
+  nothing.
 - `expectedRevisions` sent to a command that does not check it is refused with
   400 rather than ignored.
 - The commands covered are the list in `crates/server/src/guard.rs`. Creating a

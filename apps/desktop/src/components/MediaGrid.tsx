@@ -29,7 +29,7 @@ export function MediaGrid(props: {
   /** Persists stars and pick/reject flags. The focused tile is used unless it
    *  belongs to the current selection, in which case the whole selection is updated. */
   onEditorial?: (args: {
-    mediaIds: number[]
+    media: api.Seen[]
     rating?: number
     pickState?: MediaPickState
   }) => void
@@ -108,22 +108,24 @@ export function MediaGrid(props: {
               }
               if (!props.onEditorial || props.editorialBusy) return
               const mediaIds = isSelected && props.selected?.size ? [...props.selected] : [item.id]
+              // A selected file that is filtered out of view has no revision to send.
+              const media = mediaIds.map((id) => props.media.find((m) => m.id === id) ?? { id })
               if (/^[0-5]$/.test(event.key)) {
                 event.preventDefault()
-                props.onEditorial({ mediaIds, rating: Number(event.key) })
+                props.onEditorial({ media, rating: Number(event.key) })
                 return
               }
               const key = event.key.toLowerCase()
               if (key === 'p') {
                 event.preventDefault()
                 props.onEditorial({
-                  mediaIds,
+                  media,
                   pickState: item.pickState === 'pick' ? 'none' : 'pick',
                 })
               } else if (key === 'x') {
                 event.preventDefault()
                 props.onEditorial({
-                  mediaIds,
+                  media,
                   pickState: item.pickState === 'reject' ? 'none' : 'reject',
                 })
               }
@@ -191,7 +193,7 @@ export function MediaGrid(props: {
         onClose={() => setMenu(null)}
         onOpen={() => openMedia(menuItem)}
         onShowFolder={() => void api.revealMedia(menuItem)}
-        onEditorial={props.onEditorial ? (args) => props.onEditorial!({ mediaIds: [menuItem.id], ...args }) : undefined}
+        onEditorial={props.onEditorial ? (args) => props.onEditorial!({ media: [menuItem], ...args }) : undefined}
         onClipboard={props.onClipboard ? (mode) => props.onClipboard!(mode, clipboardTargets(menuItem)) : undefined}
         canCut={props.canCut}
         clipboardCount={clipboardTargets(menuItem).length}

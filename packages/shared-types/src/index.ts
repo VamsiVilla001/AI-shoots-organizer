@@ -253,6 +253,8 @@ export interface ShootSummary extends Shoot {
 
 export interface Media {
   id: number
+  /** Raised by the server on each edit; sent back so a stale save is refused. */
+  editRevision?: number
   shootId: number
   path: string
   filename: string
@@ -298,6 +300,8 @@ export interface Media {
 
 export interface Person {
   id: number
+  /** Raised by the server on each edit; sent back so a stale save is refused. */
+  editRevision?: number
   name: string
   team: string | null
   notes: string | null
@@ -353,6 +357,8 @@ export interface BoundingBox {
 
 export interface Face {
   id: number
+  /** Raised by the server on each edit; sent back so a stale save is refused. */
+  editRevision?: number
   mediaId: number
   shootId: number
   personId: number | null
@@ -421,6 +427,8 @@ export interface Album {
  */
 export interface Group {
   id: number
+  /** Raised by the server on each edit; sent back so a stale save is refused. */
+  editRevision?: number
   shootId: number
   name: string
   folderName: string | null

@@ -1394,7 +1394,7 @@ async fn a_second_editor_who_read_the_same_revision_is_told_to_reload_and_can_th
     let message = body_json(second).await["message"].as_str().unwrap().to_string();
     assert!(message.contains("someone else changed"), "{message}");
     assert!(message.contains("face"), "it says what changed: {message}");
-    assert!(message.contains("Reload"), "it says what to do: {message}");
+    assert!(message.contains("Open it again"), "it says what to do: {message}");
     let after_refusal = face_as_seen(&h, &b, shoot, face).await;
     assert_eq!(after_refusal["personId"], jonathan, "the first editor's correction is still there");
 

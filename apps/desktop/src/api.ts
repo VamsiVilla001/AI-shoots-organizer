@@ -84,6 +84,33 @@ function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   return transport().call<T>(command, args)
 }
 
+// --- saves of confirmed work ------------------------------------------------
+
+/** What the editor was looking at when they chose to change it. */
+export type Seen = { id: number; editRevision?: number }
+
+type Expected = { kind: 'face' | 'person' | 'group' | 'media'; id: number; revision: number }
+
+const ids = (seen: Seen[]) => seen.map((item) => item.id)
+// An object with no revision (an older server, or one not on screen) is saved unchecked.
+const expect = (kind: Expected['kind'], seen: Seen[]): Expected[] =>
+  seen.flatMap(({ id, editRevision }) => (editRevision === undefined ? [] : [{ kind, id, revision: editRevision }]))
+
+let afterGuardedSave: (() => Promise<unknown>) | null = null
+/** Runs after every such save, refused or not: what is on screen may now be out of date. */
+export const onGuardedSave = (reload: () => Promise<unknown>) => {
+  afterGuardedSave = reload
+}
+
+/** A team server refuses the save (412) if anything named has changed since the editor saw it. */
+async function guarded<T>(command: string, args: Record<string, unknown>, expectedRevisions: Expected[]): Promise<T> {
+  try {
+    return await call<T>(command, { ...args, expectedRevisions })
+  } finally {
+    await afterGuardedSave?.()
+  }
+}
+
 // --- application -----------------------------------------------------------
 
 export const appInfo = () => call<AppInfo>('app_info')
@@ -181,15 +208,15 @@ export const listMedia = (query: MediaQuery) => call<Media[]>('list_media', { qu
 export const getMedia = (mediaId: number) => call<Media | null>('get_media', { mediaId })
 export const mediaFaces = (mediaId: number) => call<Face[]>('media_faces', { mediaId })
 export const setMediaEditorial = (args: {
-  mediaIds: number[]
+  media: Seen[]
   rating?: number | null
   pickState?: MediaPickState | null
 }) =>
-  call<number>('set_media_editorial', {
-    mediaIds: args.mediaIds,
+  guarded<number>('set_media_editorial', {
+    mediaIds: ids(args.media),
     rating: args.rating ?? null,
     pickState: args.pickState ?? null,
-  })
+  }, expect('media', args.media))
 export const revealInFolder = (path: string) => call<void>('reveal_in_folder', { path })
 export const openPath = (path: string) => call<void>('open_path', { path })
 
@@ -203,15 +230,16 @@ export const listEnrolledPeople = () => call<PersonSummary[]>('list_enrolled_peo
 export const referenceLibraryShootId = () => call<number | null>('reference_library_shoot_id')
 export const createPerson = (name: string, team?: string | null) =>
   call<Person>('create_person', { name, team: team ?? null })
-export const renamePerson = (personId: number, name: string) =>
-  call<void>('rename_person', { personId, name })
-export const updatePerson = (personId: number, team: string | null, notes: string | null) =>
-  call<void>('update_person', { personId, team, notes })
-export const mergePeople = (targetId: number, sourceId: number) =>
-  call<number>('merge_people', { targetId, sourceId })
-export const deletePerson = (personId: number) => call<void>('delete_person', { personId })
-export const clearPersonRecognition = (personId: number) =>
-  call<void>('clear_person_recognition', { personId })
+export const renamePerson = (person: Seen, name: string) =>
+  guarded<void>('rename_person', { personId: person.id, name }, expect('person', [person]))
+export const updatePerson = (person: Seen, team: string | null, notes: string | null) =>
+  guarded<void>('update_person', { personId: person.id, team, notes }, expect('person', [person]))
+export const mergePeople = (target: Seen, source: Seen) =>
+  guarded<number>('merge_people', { targetId: target.id, sourceId: source.id }, expect('person', [target, source]))
+export const deletePerson = (person: Seen) =>
+  guarded<void>('delete_person', { personId: person.id }, expect('person', [person]))
+export const clearPersonRecognition = (person: Seen) =>
+  guarded<void>('clear_person_recognition', { personId: person.id }, expect('person', [person]))
 /** Pre-registers a person from 3+ reference photos or one reference video, taken outside any shoot. */
 export const enrollPerson = (args: {
   name: string
@@ -260,29 +288,32 @@ export const groupStats = (shootId: number) => call<GroupStats>('group_stats', {
 export const groupLinks = (shootId: number) => call<MediaGroupLink[]>('group_links', { shootId })
 export const createGroup = (shootId: number, name: string) =>
   call<Group>('create_group', { shootId, name })
-export const renameGroup = (groupId: number, name: string) =>
-  call<Group>('rename_group', { groupId, name })
-export const updateGroup = (groupId: number, folderName: string | null, notes: string | null) =>
-  call<Group>('update_group', { groupId, folderName, notes })
-export const deleteGroup = (groupId: number) => call<void>('delete_group', { groupId })
+export const renameGroup = (group: Seen, name: string) =>
+  guarded<Group>('rename_group', { groupId: group.id, name }, expect('group', [group]))
+export const updateGroup = (group: Seen, folderName: string | null, notes: string | null) =>
+  guarded<Group>('update_group', { groupId: group.id, folderName, notes }, expect('group', [group]))
+export const deleteGroup = (group: Seen) =>
+  guarded<void>('delete_group', { groupId: group.id }, expect('group', [group]))
 /** `moveFiles` pulls the files out of every other group first. */
 export const addMediaToGroup = (args: {
   shootId: number
-  groupId?: number | null
+  /** The existing group, or null when `groupName` names it. */
+  group: Seen | null
   groupName?: string | null
   mediaIds: number[]
   moveFiles?: boolean
 }) =>
-  call<number>('add_media_to_group', {
+  guarded<number>('add_media_to_group', {
     shootId: args.shootId,
-    groupId: args.groupId ?? null,
+    groupId: args.group?.id ?? null,
     groupName: args.groupName ?? null,
     mediaIds: args.mediaIds,
     moveFiles: args.moveFiles ?? false,
-  })
-export const removeMediaFromGroup = (groupId: number, mediaIds: number[]) =>
-  call<number>('remove_media_from_group', { groupId, mediaIds })
-export const clearGroup = (groupId: number) => call<number>('clear_group', { groupId })
+  }, expect('group', args.group ? [args.group] : []))
+export const removeMediaFromGroup = (group: Seen, mediaIds: number[]) =>
+  guarded<number>('remove_media_from_group', { groupId: group.id, mediaIds }, expect('group', [group]))
+export const clearGroup = (group: Seen) =>
+  guarded<number>('clear_group', { groupId: group.id }, expect('group', [group]))
 export const groupsFromAiAlbums = (shootId: number) =>
   call<SeedResult>('groups_from_ai_albums', { shootId })
 export const groupFromAlbum = (albumId: number, name?: string | null) =>
@@ -291,20 +322,20 @@ export const groupFromAlbum = (albumId: number, name?: string | null) =>
 // --- review ----------------------------------------------------------------
 
 export const listFaces = (query: FaceQuery) => call<FaceWithContext[]>('list_faces', { query })
-export const confirmFaces = (faceIds: number[]) => call<number>('confirm_faces', { faceIds })
-export const rejectFaces = (faceIds: number[]) => call<number>('reject_faces', { faceIds })
-export const assignFaces = (
-  faceIds: number[],
-  personId: number | null,
-  personName: string | null,
-) => call<number>('assign_faces', { faceIds, personId, personName })
-export const ignoreFaces = (faceIds: number[]) => call<number>('ignore_faces', { faceIds })
+export const confirmFaces = (faces: Seen[]) =>
+  guarded<number>('confirm_faces', { faceIds: ids(faces) }, expect('face', faces))
+export const rejectFaces = (faces: Seen[]) =>
+  guarded<number>('reject_faces', { faceIds: ids(faces) }, expect('face', faces))
+export const assignFaces = (faces: Seen[], personId: number | null, personName: string | null) =>
+  guarded<number>('assign_faces', { faceIds: ids(faces), personId, personName }, expect('face', faces))
+export const ignoreFaces = (faces: Seen[]) =>
+  guarded<number>('ignore_faces', { faceIds: ids(faces) }, expect('face', faces))
 /** Embeds a reviewer-drawn face box and compares it with confirmed named faces. */
 export const addManualFace = (mediaId: number, bbox: BoundingBox, frameTime?: number | null) =>
   call<ManualFaceResult>('add_manual_face', { mediaId, bbox, frameTime: frameTime ?? null })
 /** Names a face's person and gathers all currently known appearances into their group. */
-export const nameFace = (faceId: number, name: string, team?: string | null) =>
-  call<NameFaceResult>('name_face', { faceId, name, team: team ?? null })
+export const nameFace = (face: Seen, name: string, team?: string | null) =>
+  guarded<NameFaceResult>('name_face', { faceId: face.id, name, team: team ?? null }, expect('face', [face]))
 
 // --- video -----------------------------------------------------------------
 

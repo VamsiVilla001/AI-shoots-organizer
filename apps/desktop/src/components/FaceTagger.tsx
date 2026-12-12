@@ -28,6 +28,9 @@ export function FaceTagger(props: {
 
   const people = useQuery({ queryKey: ['people'], queryFn: () => api.listPeople(null) })
 
+  // The face as it was when this opened: a refresh behind it must not pass for having seen it.
+  const [seen] = useState(props.face)
+
   useEffect(() => {
     inputRef.current?.focus()
     inputRef.current?.select()
@@ -56,7 +59,7 @@ export function FaceTagger(props: {
     mutationFn: () => {
       const trimmed = name.trim()
       if (!trimmed) throw new Error('type or choose a name first')
-      return api.nameFace(props.face.id, trimmed)
+      return api.nameFace(seen, trimmed)
     },
     onSuccess: async (result) => {
       await refresh()
@@ -78,7 +81,7 @@ export function FaceTagger(props: {
 
   /** "Wrong person" — back to the unknown pool, keeping the detection. */
   const clear = useMutation({
-    mutationFn: () => api.rejectFaces([props.face.id]),
+    mutationFn: () => api.rejectFaces([seen]),
     onSuccess: async () => {
       await refresh()
       pushNotice({ level: 'success', message: 'Tag removed.' })
@@ -89,7 +92,7 @@ export function FaceTagger(props: {
 
   /** Not a face at all: a poster, a reflection, a blur. */
   const notAFace = useMutation({
-    mutationFn: () => api.ignoreFaces([props.face.id]),
+    mutationFn: () => api.ignoreFaces([seen]),
     onSuccess: async () => {
       await refresh()
       pushNotice({ level: 'success', message: 'Marked as not a face.' })

@@ -2,6 +2,7 @@ import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import App from './App'
+import { onGuardedSave } from './api'
 import { restartEventBridge } from './eventBridge'
 import { bootTransport, transportReady } from './transport'
 import './styles.css'
@@ -17,6 +18,10 @@ const queryClient = new QueryClient({
     },
   },
 })
+
+// After a save of confirmed work, refused or not, every list is read again before the
+// save counts as finished, so the next one is made from what is really there.
+onGuardedSave(() => queryClient.invalidateQueries())
 
 // The transport is chosen before anything renders: the desktop IPC, a server
 // over HTTP, or — for a client installation — the server layered over the

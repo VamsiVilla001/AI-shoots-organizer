@@ -3,7 +3,7 @@
  * reject / reassign / ignore, multi-select and bulk operations.
  */
 
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { FaceAssignment, FaceWithContext } from '@skwad/shared-types'
 import * as api from '../api'
@@ -26,6 +26,8 @@ function ReviewBody({ shootId }: { shootId: number }) {
   const [filter, setFilter] = useState<Filter>('suggested')
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [assigning, setAssigning] = useState(false)
+  // Each face as it was when it was picked, for one that has since left the list.
+  const picked = useRef(new Map<number, api.Seen>())
   const queryClient = useQueryClient()
   const pushNotice = useUi((s) => s.pushNotice)
   const openViewer = useUi((s) => s.openViewer)
@@ -47,11 +49,16 @@ function ReviewBody({ shootId }: { shootId: number }) {
     queryClient.invalidateQueries({ queryKey: ['albums'] })
   }
 
-  const act = (fn: (ids: number[]) => Promise<number>, doneWord: string) => {
-    const ids = [...selected]
-    fn(ids)
+  const chosen = () => {
+    const shown = new Map((faces.data ?? []).map((f) => [f.id, f]))
+    return [...selected].map((id) => shown.get(id) ?? picked.current.get(id) ?? { id })
+  }
+
+  const act = (fn: (chosen: api.Seen[]) => Promise<number>, doneWord: string) => {
+    fn(chosen())
       .then((n) => {
         pushNotice({ level: 'success', message: `${n} face(s) ${doneWord}.` })
+        setSelected(new Set())
         refresh()
       })
       .catch((e) => pushNotice({ level: 'error', message: String(e) }))
@@ -60,9 +67,9 @@ function ReviewBody({ shootId }: { shootId: number }) {
   const confirmAll = useMutation({
     mutationFn: () => {
       // "Confirm All" applies to what is currently visible, not the selection.
-      const ids = (faces.data ?? []).filter((f) => f.assignment === 'suggested').map((f) => f.id)
-      return api.confirmFaces(ids)
+      return api.confirmFaces((faces.data ?? []).filter((f) => f.assignment === 'suggested'))
     },
+    onError: (e) => pushNotice({ level: 'error', message: String(e) }),
     onSuccess: (n) => {
       pushNotice({ level: 'success', message: `${n} suggestion(s) confirmed.` })
       refresh()
@@ -70,6 +77,8 @@ function ReviewBody({ shootId }: { shootId: number }) {
   })
 
   const toggle = (faceId: number) => {
+    const face = faces.data?.find((f) => f.id === faceId)
+    if (face) picked.current.set(faceId, face)
     setSelected((current) => {
       const next = new Set(current)
       if (next.has(faceId)) next.delete(faceId)
@@ -170,7 +179,7 @@ function ReviewBody({ shootId }: { shootId: number }) {
 
       {assigning && (
         <AssignModal
-          faceIds={[...selected]}
+          faces={chosen()}
           onDone={() => {
             setAssigning(false)
             refresh()
@@ -208,7 +217,9 @@ function FaceCard(props: {
 }
 
 /** Bulk "assign selected to player" (§10) — pick an existing player or type a new name. */
-function AssignModal(props: { faceIds: number[]; onDone: () => void; onClose: () => void }) {
+function AssignModal(props: { faces: api.Seen[]; onDone: () => void; onClose: () => void }) {
+  // As they were when this opened: a refresh behind it must not pass for having seen them.
+  const [faces] = useState(props.faces)
   const [name, setName] = useState('')
   // The team the roster matched, shown so the reviewer sees where this lands.
   const [team, setTeam] = useState<string | null>(null)
@@ -219,7 +230,7 @@ function AssignModal(props: { faceIds: number[]; onDone: () => void; onClose: ()
   const assign = useMutation({
     mutationFn: () => {
       const existing = people.data?.find((p) => p.name.toLowerCase() === name.trim().toLowerCase())
-      return api.assignFaces(props.faceIds, existing?.id ?? null, existing ? null : name.trim())
+      return api.assignFaces(faces, existing?.id ?? null, existing ? null : name.trim())
     },
     onSuccess: (n) => {
       pushNotice({ level: 'success', message: `${n} face(s) assigned to ${name.trim()}.` })
@@ -229,7 +240,7 @@ function AssignModal(props: { faceIds: number[]; onDone: () => void; onClose: ()
   })
 
   return (
-    <Modal title={`Assign ${props.faceIds.length} face(s)`} onClose={props.onClose}>
+    <Modal title={`Assign ${faces.length} face(s)`} onClose={props.onClose}>
       <label className="field">
         <span>Player</span>
         <PlayerNameField

@@ -5,10 +5,14 @@
  */
 
 import type { QueryClient } from '@tanstack/react-query'
-import type { Media } from '@skwad/shared-types'
+import type { Group, Media } from '@skwad/shared-types'
 import * as api from '../api'
 import { GROUP_CHANGE_KEYS, invalidateKeys } from '../queryKeys'
 import type { Project, ProjectCollection } from './model'
+
+/** The group as the screen last read it, so a save can be checked against that. */
+const shownGroup = (client: QueryClient, shootId: number, groupId: number): api.Seen =>
+  client.getQueryData<Group[]>(['groups', shootId])?.find(group => group.id === groupId) ?? { id: groupId }
 
 /**
  * Files a selection into `collection`.
@@ -40,7 +44,8 @@ export async function addMediaToCollection(
       sources.push(source)
     }
     added += await api.addMediaToGroup({
-      ...source,
+      shootId,
+      group: shownGroup(client, shootId, source.groupId),
       mediaIds: media.filter(item => item.shootId === shootId).map(item => item.id),
       moveFiles: false,
     })
@@ -58,6 +63,7 @@ export async function addMediaToCollection(
 
 /** Takes files back out of the group they were cut from. */
 export async function removeMediaFromGroup(groupId: number, media: Media[], client: QueryClient) {
-  await api.removeMediaFromGroup(groupId, media.map(item => item.id))
+  if (media.length === 0) return
+  await api.removeMediaFromGroup(shownGroup(client, media[0].shootId, groupId), media.map(item => item.id))
   await invalidateKeys(client, GROUP_CHANGE_KEYS)
 }
