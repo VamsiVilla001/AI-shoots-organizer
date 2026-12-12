@@ -15,6 +15,27 @@ Release branch `codex/office-release`, source revision `f510f2c`, 11 December 20
 - The extracted server matched the release binary. It returned HTTP 200 for health, sign-in and listing shoots with disposable administrator and editor accounts on loopback. The extracted desktop differed from the build only in Tauri's expected three-byte NSIS marker.
 - To close 01, install the x64 package on a clean Windows client, launch it and record the result. The development PC already has a SKWAD profile.
 
+### Task 02 evidence — Windows development pilot
+
+**12 December 2026. Development setup verified on this PC. Office rollout evidence remains open.**
+
+| Item | Development setup and evidence |
+|---|---|
+| Host and identity | Windows PC `CONTENT-XPN-PC`, running as `CONTENT-XPN-PC\CG`. The SKWAD server listens on `127.0.0.1:60660` and the private PostgreSQL 16 instance on `127.0.0.1:60659`. The development operator controls both processes. A dedicated office service identity and certificate and backup owners are still to be assigned. |
+| Accounts and inventory | `admin@example.test` and `editor@example.test` both signed in and received HTTP 200 when listing projects and shoots. Both lists were empty. The current profile had no legacy project key in the WebView storage files checked. Repeat the inventory on any additional editor devices before migration. |
+| Footage, ingest and exports | Under `%LOCALAPPDATA%\SKWAD Office Dev`, use `footage`, `footage\ingest` and `exports`. The fixture in `footage\Task 02 - Five Shoot Pilot` was readable. Temporary create and readback probes passed in ingest and exports. These checks use the current Windows identity. |
+| Second copy | `D:\SKWAD Office Dev Second Copy` passed a temporary write and readback probe. Windows maps `C:` to disk 1, a Samsung 970 EVO Plus NVMe, and `D:` to disk 0, a WDC SATA disk. This provides independent drive failure for the local pilot. Both drives share the PC. |
+| Platforms | Use Windows for this pilot. Windows and macOS remain the intended editor platforms. Windows, macOS and Linux remain candidate server hosts. |
+| Timing | Use a provisional two-minute development target from queueing the five folders to indexed media counts being visible. Record indexing time and editor review/export time separately. The synthetic fixture checks flow and grouping. Production inference throughput and an office processing window need representative real footage and agreement with an editor. |
+
+#### Five-shoot fixture
+
+Use the folders Arrival, Warmup, Match, Interview and Podium under the pilot footage folder. The 20 generated files include 15 JPEGs and five two-second H.264 clips. All 20 hashes and codecs were checked. The media show labelled colour cards for manual review and export tests.
+
+The expected membership and source SHA-256 hashes are in `%LOCALAPPDATA%\SKWAD Office Dev\fixtures\task-02-expected.csv`. Each player should appear in 10 exports across five shoots, with five shared clips and five files left unassigned. The review fixture includes a wrong player on the Match photo, a missing second player on the shared clips and a false assignment on the Podium unassigned photo. Set up the declared initial assignments when running the review test.
+
+The simulated card is in `fixtures\task-02-card\DCIM\100PILOT` and contains the four Match files. Its hashes match the footage fixture. Use `footage\ingest` and the second-copy folder for the ingest trial.
+
 ### Foundation and office service
 
 | ID | Depends on | Implementation task | Test that closes the blocker |
