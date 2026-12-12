@@ -17,6 +17,7 @@ pub mod machines;
 pub mod media;
 pub mod people;
 pub mod projects;
+pub mod revisions;
 pub mod roster;
 pub mod settings;
 pub mod shoots;

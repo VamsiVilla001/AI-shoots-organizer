@@ -396,6 +396,7 @@ mod tests {
             rating: 0,
             pick_state: "none".into(),
             error: None,
+            edit_revision: 0,
         };
         let whole = video_slice(&media, None).unwrap();
         assert_eq!(whole.bytes.len(), 100);

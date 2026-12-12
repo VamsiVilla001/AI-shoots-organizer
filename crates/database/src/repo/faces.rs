@@ -28,6 +28,7 @@ fn map(row: &Row) -> Result<Face> {
         crop_path: get(row, "crop_path")?,
         created_at: get(row, "created_at")?,
         model_key: get(row, "model_key")?,
+        edit_revision: get(row, "edit_revision")?,
     })
 }
 

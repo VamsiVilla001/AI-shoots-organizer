@@ -212,6 +212,11 @@ pub struct Media {
     /// Human editor flag: none | pick | reject.
     pub pick_state: String,
     pub error: Option<String>,
+    /// Rises by one each time an editor's change to this really lands; send it
+    /// back as `expectedRevisions` to find out whether someone else changed it
+    /// first. Older servers do not send it, hence the default.
+    #[serde(default)]
+    pub edit_revision: i64,
 }
 
 /// A newly scanned file, before it has an id.
@@ -258,6 +263,11 @@ pub struct Person {
     pub cover_face_id: Option<i64>,
     pub created_at: String,
     pub updated_at: String,
+    /// Rises by one each time an editor's change to this really lands; send it
+    /// back as `expectedRevisions` to find out whether someone else changed it
+    /// first. Older servers do not send it, hence the default.
+    #[serde(default)]
+    pub edit_revision: i64,
 }
 
 /// A player plus the library statistics the Players screen shows (§22).
@@ -292,6 +302,11 @@ pub struct Face {
     /// cohort from before models had an identity; vectors are only ever
     /// compared within a cohort.
     pub model_key: Option<String>,
+    /// Rises by one each time an editor's change to this really lands; send it
+    /// back as `expectedRevisions` to find out whether someone else changed it
+    /// first. Older servers do not send it, hence the default.
+    #[serde(default)]
+    pub edit_revision: i64,
 }
 
 /// Normalised against the full frame, so it survives thumbnail resizing.
@@ -397,6 +412,11 @@ pub struct Group {
     pub cover_media_id: Option<i64>,
     pub created_at: String,
     pub updated_at: String,
+    /// Rises by one each time an editor's change to this really lands; send it
+    /// back as `expectedRevisions` to find out whether someone else changed it
+    /// first. Older servers do not send it, hence the default.
+    #[serde(default)]
+    pub edit_revision: i64,
 }
 
 impl Group {

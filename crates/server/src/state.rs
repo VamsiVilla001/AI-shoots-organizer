@@ -24,4 +24,6 @@ pub struct ServerState {
     /// `<library>/auth` — credentials file, sessions, per-account identities.
     pub auth_dir: PathBuf,
     pub started_at: Instant,
+    /// Held while a command that writes editors' corrections runs; see `guard`.
+    pub edit_lock: std::sync::Mutex<()>,
 }

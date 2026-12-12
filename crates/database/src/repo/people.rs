@@ -14,6 +14,7 @@ fn map(row: &Row) -> Result<Person> {
         cover_face_id: get(row, "cover_face_id")?,
         created_at: get(row, "created_at")?,
         updated_at: get(row, "updated_at")?,
+        edit_revision: get(row, "edit_revision")?,
     })
 }
 
