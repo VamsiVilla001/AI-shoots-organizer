@@ -10,6 +10,7 @@
 //! | [`copy`] | Copies one file, hashing as it reads, flushing, reading back, and never overwriting |
 //! | [`manifest`] | The manifest of a batch, and the check of a folder against it |
 //! | [`batch`] | One card's two copies, the journal, the state machine and the release gate |
+//! | [`storage`] | What a copy is stored on, so two copies on one disk or share do not count as two |
 //! | [`importer`] | The office step: verify against the manifest and promote without duplicates |
 //! | [`marker`] | The `.skwad-source-id` file that gives a NAS one identity whatever its address |
 //! | [`cli`] | The `skwad-ingest` command line (`copy`, `status`, `check`, `promote`, `marker`) |
@@ -27,5 +28,6 @@ pub mod importer;
 mod jsonl;
 pub mod manifest;
 pub mod marker;
+pub mod storage;
 
 pub use error::{IngestError, Result};

@@ -64,6 +64,28 @@ The simulated card is in `fixtures\task-02-card\DCIM\100PILOT` and contains the 
 - All 73 focused server and export-engine tests passed. Export holds Windows directory handles that disallow rename or deletion during writes, checks for redirected components, and publishes staged files by replacing directory entries where overwrite is requested.
 - The local server and ingest both run as the development Windows user. Office rollout still needs the dedicated service identity, read-only NAS footage permissions for that identity, and the authorized ingest writer. Other server read paths still use their original path checks and require separate confinement verification.
 
+### Task 11 evidence — storage check before card release
+
+Branch `claude/server-office`, on top of `d648948`, 12 December 2026. **Code built and run on the development PC. The office pair, a real NAS share, a macOS client and `b3sum --check` are open.**
+
+- Before it releases a card, `skwad-ingest` asks the operating system what each copy is stored on. Two copies on one disk, one volume or one share are refused, and `--storage-approved` does not change that. Storage it cannot name is refused until the operator's approval is given with `--storage-approved`: a network share, a virtual, pooled or iSCSI disk, and every pair on macOS and Linux. Two local disks that Windows numbers differently release without it. The full re-read and the other release checks are unchanged.
+- Before the change the real program printed **SAFE TO FORMAT THE CARD** for two sibling folders on one disk. The same test now expects, and gets, a refusal.
+- The ingest crate passed 72 tests with zero failures. The workspace run against disposable PostgreSQL 16 passed 612 tests with zero failures and seven ignored. Workspace Clippy with warnings denied passed.
+- The real program was run on `CONTENT-XPN-PC` without elevation, on a three-file card. C: is disk 1 (NVMe) and D: is disk 0 (SATA).
+
+| Copy 1 and copy 2 | Result |
+|---|---|
+| Sibling folders on C: | Withheld, "both copies are on disk 1". The same with `--storage-approved`. |
+| `\\localhost\C$\…` and `\\127.0.0.1\C$\…`, approved | Withheld, "both copies are on volume B4E67914". |
+| `C:\…` and `\\localhost\C$\…`, approved | Withheld, same volume. |
+| `\\localhost\C$\…` and `D:\…` | Withheld, "cannot tell". Released after `--resume` with `--storage-approved`. |
+| `C:\…` and `D:\…` | Released after the full re-read. |
+| `C:\…` and `D:\…`, one byte changed at the same length in copy 1 | Withheld, "no longer matches its hash". |
+| `C:\…` and `D:\…`, one file removed from copy 2 | Withheld, "is missing from copy 2". |
+
+- To close 11, repeat the table on the office pair from task 02 and on a real NAS share, including a drive letter mapped to it. Run it on a macOS client: the macOS and Linux check has not been compiled yet. Run `b3sum --check` against the fixture checkfile at both destinations; `b3sum` is not installed on the development PC.
+- Limits. A RAID controller or a virtual machine can present one set of disks as two disk numbers, which the check accepts. One share under two server names is recognised by its volume serial, which a NAS may not report. The approval is a switch on the command line and is not recorded; task 12 should take it from the office configuration.
+
 ### Foundation and office service
 
 | ID | Depends on | Implementation task | Test that closes the blocker |

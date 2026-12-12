@@ -7,15 +7,15 @@
 //!
 //! States only move forward, one step at a time. [`Batch::run`] makes both copies and reaches
 //! `copy_2_verified`; [`Batch::release_card`] is the only way to `card_released` and it refuses
-//! unless every file is verified at both destinations with the same hash. The later states are
-//! moved by [`Batch::advance`] as the batch travels.
+//! unless the two copies are on separate storage and every file is verified at both with the same
+//! hash. The later states are moved by [`Batch::advance`] as the batch travels.
 //!
 //! The card is only ever opened for reading. Everything a batch records goes to an append-only
 //! journal in the copy 2 folder, so a crash or a pulled card resumes where it stopped: files already
 //! verified are skipped, and a half-copied file (still named `.skwad-part`) is replaced.
 //!
-//! Limits, by design of this first slice: copy 1 and copy 2 are checked to be separate folders, not
-//! separate physical disks. The caller must still carry the child NAS and the laptop copy apart.
+//! Limits: what separate storage means, and what the operating system cannot show, is in
+//! [`crate::storage`]. The caller must still carry the child NAS and the laptop copy apart.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -31,6 +31,7 @@ use crate::error::{ioe, IngestError, Result};
 use crate::fsutil::{check_cancel, modified_rfc3339, now_rfc3339, rel_to_name, safe_relative, safe_segment};
 use crate::jsonl::JsonlLog;
 use crate::manifest::{CardInfo, Manifest, ManifestFile, JOURNAL_FILE, MANIFEST_FILE, MANIFEST_VERSION};
+use crate::storage::{judge, Independence, Probe};
 
 /// Folders that belong to the operating system, not to the camera. They are not ingested.
 const IGNORED_ENTRIES: [&str; 5] = [
@@ -120,6 +121,12 @@ pub struct BatchSpec {
     /// `None` starts a new batch (UUIDv7). `Some` resumes that batch, or starts it with that id.
     pub batch_id: Option<String>,
     pub tool: String,
+    /// Asked what each copy is stored on before the card is released: [`crate::storage::probe`],
+    /// except in tests.
+    pub storage: Probe,
+    /// The office operator has traced the two copy roots to separate storage. It counts only where
+    /// the operating system cannot tell: copies it shows on one disk or share are refused anyway.
+    pub storage_approved: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -568,9 +575,28 @@ impl Batch {
         Ok(())
     }
 
+    /// Refuses unless the two copies are on storage that cannot fail together: disks the operating
+    /// system shows to be separate, or storage it cannot name that the office operator has approved.
+    pub fn check_storage(&self) -> Result<()> {
+        let [copy1, copy2] = [0, 1].map(|copy| (self.spec.storage)(&self.copy_dirs[copy]));
+        match judge(&copy1, &copy2) {
+            Independence::Proven => Ok(()),
+            Independence::Unknown if self.spec.storage_approved => Ok(()),
+            Independence::Unknown => Err(IngestError::ReleaseRefused(
+                "this tool cannot tell whether the two copies are on separate storage, \
+                 and the office operator has not approved this pair of folders"
+                    .into(),
+            )),
+            Independence::Shared(what) => Err(IngestError::ReleaseRefused(format!(
+                "both copies are on {what}, where one failure would lose both"
+            ))),
+        }
+    }
+
     /// Lets the card go: the caller may now tell the shooter it is safe to format. Refuses unless
-    /// both copies are verified, every file is recorded at both with the same hash, both folders
-    /// still hold the files, and both manifests list exactly what was verified.
+    /// both copies are verified and on separate storage, every file is recorded at both with the
+    /// same hash, both folders still hold the files, and both manifests list exactly what was
+    /// verified.
     pub fn release_card(&mut self, verify: ReleaseVerify) -> Result<()> {
         if self.state >= BatchState::CardReleased {
             return Ok(());
@@ -584,6 +610,7 @@ impl Batch {
         if self.plan.is_empty() {
             return Err(IngestError::ReleaseRefused("nothing was copied from this card".into()));
         }
+        self.check_storage()?;
 
         for file in &self.plan {
             let first = self.verified[0].get(&file.name);
@@ -738,6 +765,7 @@ fn scan_card(root: &Path) -> Result<(Vec<PlannedFile>, Vec<String>)> {
 mod tests {
     use super::*;
     use crate::manifest::check_directory;
+    use crate::storage::Backing;
     use std::sync::atomic::Ordering;
 
     const EVENT: &str = "final-2026";
@@ -787,7 +815,18 @@ mod tests {
                 copy2_root: self.laptop.clone(),
                 batch_id: batch_id.map(str::to_string),
                 tool: "test".into(),
+                storage: two_drives,
+                storage_approved: false,
             }
+        }
+    }
+
+    /// The fixture's folders are siblings on one disk. This answers as a NAS and a laptop would.
+    fn two_drives(folder: &Path) -> Backing {
+        let on_the_nas = folder.components().any(|part| part.as_os_str() == "child-nas");
+        Backing {
+            disks: vec![if on_the_nas { 1 } else { 2 }],
+            volumes: Vec::new(),
         }
     }
 
@@ -936,6 +975,56 @@ mod tests {
             Err(IngestError::ReleaseRefused(_))
         ));
         assert_eq!(batch.state(), BatchState::Copy2Verified);
+    }
+
+    #[test]
+    fn copies_that_could_be_lost_together_block_the_release() {
+        fn one_disk(_: &Path) -> Backing {
+            Backing {
+                disks: vec![1],
+                volumes: Vec::new(),
+            }
+        }
+        fn one_share(_: &Path) -> Backing {
+            Backing {
+                disks: Vec::new(),
+                volumes: vec![r"\\nas\footage".into()],
+            }
+        }
+        fn nothing_known(_: &Path) -> Backing {
+            Backing::default()
+        }
+        let finished = |storage: Probe, storage_approved: bool| {
+            let fixture = Fixture::new(&photos());
+            let mut batch = Batch::open(BatchSpec {
+                storage,
+                storage_approved,
+                ..fixture.spec(None)
+            })
+            .unwrap();
+            run_collecting(&mut batch).0.unwrap();
+            (fixture, batch)
+        };
+
+        // One disk or one share is refused whatever the operator approved. Storage that cannot be
+        // named is refused until the operator has.
+        let refusals: [(Probe, bool, &str); 4] = [
+            (one_disk, false, "disk 1"),
+            (one_disk, true, "disk 1"),
+            (one_share, true, r"\\nas\footage"),
+            (nothing_known, false, "cannot tell"),
+        ];
+        for (storage, approved, reason) in refusals {
+            let (_fixture, mut batch) = finished(storage, approved);
+            let refused = batch.release_card(ReleaseVerify::Full).unwrap_err();
+            assert!(matches!(refused, IngestError::ReleaseRefused(_)), "{refused}");
+            assert!(refused.to_string().contains(reason), "{refused}");
+            assert_eq!(batch.state(), BatchState::Copy2Verified);
+        }
+
+        let (_fixture, mut batch) = finished(nothing_known, true);
+        batch.release_card(ReleaseVerify::Full).unwrap();
+        assert_eq!(batch.state(), BatchState::CardReleased);
     }
 
     /// Rewrites a batch's journal without the lines `drop` matches, as a damaged or lost journal would.

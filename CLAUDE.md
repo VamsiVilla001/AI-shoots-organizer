@@ -129,7 +129,7 @@ and they answer with probabilities:
   - `SPLIT`: Laya confidently disagrees.
   - `FALLBACK`: Jev was down, so Laya answered.
   - `ASK USER`: no reviewer answer could be trusted.
-- `node tools/jev/ask.js tools/jev/controls.json` re-measures both reviewers on 14
+- `node tools/jev/ask.js tools/jev/controls.json` re-measures both reviewers on 15
   known-answer questions about this app. Run it after changing Laya, or when a reviewer
   seems off. Add a control whenever you verify a new fact that is easy to get wrong.
 
