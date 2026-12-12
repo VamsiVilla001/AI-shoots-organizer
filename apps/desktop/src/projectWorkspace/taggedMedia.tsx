@@ -31,7 +31,10 @@ export function TaggedMedia({ onCollect, onAddToExisting, onManagePeople }: { on
   })
   const exitSelecting = () => setSelectedIds(new Set())
   const deleteSelected = useMutation({
-    mutationFn: async () => { for (const id of selectedIds) await api.deletePerson(id) },
+    mutationFn: async () => {
+      const byId = new Map((people.data ?? []).map(item => [item.id, item]))
+      for (const id of selectedIds) await api.deletePerson(byId.get(id) ?? { id })
+    },
     onSuccess: () => {
       pushNotice({ level: 'success', message: `Deleted ${selectedIds.size} tag${selectedIds.size === 1 ? '' : 's'}.` })
       void queryClient.invalidateQueries({ queryKey: ['people'] })
@@ -41,7 +44,7 @@ export function TaggedMedia({ onCollect, onAddToExisting, onManagePeople }: { on
   })
   // One row's own bin, beside its Add button — the same delete as the bar.
   const deleteOne = useMutation({
-    mutationFn: (item: PersonSummary) => api.deletePerson(item.id),
+    mutationFn: (item: PersonSummary) => api.deletePerson(item),
     onSuccess: (_result, item) => {
       pushNotice({ level: 'success', message: `Deleted “${item.name}”.` })
       void queryClient.invalidateQueries({ queryKey: ['people'] })

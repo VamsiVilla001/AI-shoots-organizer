@@ -140,20 +140,20 @@ export function MediaViewer(props: { mediaId: number; preferVideoFaces?: boolean
       if (!item || typing || taggingId !== null || setEditorial.isPending) return
       if (/^[0-5]$/.test(e.key)) {
         e.preventDefault()
-        setEditorial.mutate({ mediaIds: [item.id], rating: Number(e.key) })
+        setEditorial.mutate({ media: [item], rating: Number(e.key) })
         return
       }
       const key = e.key.toLowerCase()
       if (key === 'p') {
         e.preventDefault()
         setEditorial.mutate({
-          mediaIds: [item.id],
+          media: [item],
           pickState: item.pickState === 'pick' ? 'none' : 'pick',
         })
       } else if (key === 'x') {
         e.preventDefault()
         setEditorial.mutate({
-          mediaIds: [item.id],
+          media: [item],
           pickState: item.pickState === 'reject' ? 'none' : 'reject',
         })
       }
@@ -542,12 +542,13 @@ export function MediaViewer(props: { mediaId: number; preferVideoFaces?: boolean
           y={menuAt.y}
           onClose={() => setMenuAt(null)}
           onShowFolder={() => void api.revealMedia(item)}
-          onEditorial={(args) => setEditorial.mutate({ mediaIds: [item.id], ...args })}
+          onEditorial={(args) => setEditorial.mutate({ media: [item], ...args })}
         />
       )}
 
       {taggingFace && (
         <FaceTagger
+          key={taggingFace.id}
           face={taggingFace}
           currentName={personName(taggingFace.personId)}
           mediaId={item.id}

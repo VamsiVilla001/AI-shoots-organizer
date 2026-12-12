@@ -47,7 +47,7 @@ export function PublishCollection({ media, projects, save, onClose, onPublished 
           const group = await api.createGroup(shootId, name.trim())
           source = { shootId, groupId: group.id }; sources.current.push(source)
         }
-        await api.addMediaToGroup({ ...source, mediaIds: media.filter(m => m.shootId === shootId).map(m => m.id), moveFiles: false })
+        await api.addMediaToGroup({ shootId, group: { id: source.groupId }, mediaIds: media.filter(m => m.shootId === shootId).map(m => m.id), moveFiles: false })
       }
       const id = projectId === 'new' ? crypto.randomUUID() : projectId
       const stamp = new Date().toISOString()

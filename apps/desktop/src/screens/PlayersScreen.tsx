@@ -83,8 +83,10 @@ function ManagePlayerModal(props: {
 
   const save = useMutation({
     mutationFn: async () => {
-      if (name.trim() !== person.name) await api.renamePerson(person.id, name.trim())
-      await api.updatePerson(person.id, team.trim() || null, person.notes)
+      const renaming = name.trim() !== person.name
+      if (renaming) await api.renamePerson(person, name.trim())
+      // The rename has already checked, and raised, the revision.
+      await api.updatePerson(renaming ? { id: person.id } : person, team.trim() || null, person.notes)
     },
     onSuccess: () => {
       refresh()
@@ -94,7 +96,7 @@ function ManagePlayerModal(props: {
   })
 
   const merge = useMutation({
-    mutationFn: () => api.mergePeople(Number(mergeTarget), person.id),
+    mutationFn: () => api.mergePeople(props.all.find((p) => p.id === Number(mergeTarget)) ?? { id: Number(mergeTarget) }, person),
     onSuccess: (moved) => {
       pushNotice({ level: 'success', message: `Merged — ${moved} faces now on the target player.` })
       refresh()
@@ -104,7 +106,7 @@ function ManagePlayerModal(props: {
   })
 
   const clearRecognition = useMutation({
-    mutationFn: () => api.clearPersonRecognition(person.id),
+    mutationFn: () => api.clearPersonRecognition(person),
     onSuccess: () => {
       pushNotice({ level: 'success', message: `Recognition data for ${person.name} deleted.` })
       refresh()
@@ -114,7 +116,7 @@ function ManagePlayerModal(props: {
   })
 
   const remove = useMutation({
-    mutationFn: () => api.deletePerson(person.id),
+    mutationFn: () => api.deletePerson(person),
     onSuccess: () => {
       refresh()
       onClose()

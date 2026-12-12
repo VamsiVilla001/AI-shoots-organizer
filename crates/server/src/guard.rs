@@ -96,17 +96,12 @@ fn conflict_message(changed: &[Changed]) -> String {
     let parts: Vec<String> = changed
         .iter()
         .map(|c| match c.now {
-            Some(now) => format!(
-                "{} {} (you saw revision {}, it is now {now})",
-                c.kind.label(),
-                c.id,
-                c.seen
-            ),
-            None => format!("{} {} (it has been removed or replaced)", c.kind.label(), c.id),
+            Some(_) => format!("{} {}", c.kind.label(), c.id),
+            None => format!("{} {}, now removed or replaced", c.kind.label(), c.id),
         })
         .collect();
     format!(
-        "someone else changed this since you opened it: {}. Reload it, look at what was saved, and apply your change again if you still want it.",
+        "nothing was saved: someone else changed this since you opened it ({}). Open it again to see their version, then redo your change if you still want it.",
         parts.join("; ")
     )
 }
@@ -153,9 +148,10 @@ mod tests {
             Changed { kind: Kind::Face, id: 12, seen: 3, now: Some(5) },
             Changed { kind: Kind::Person, id: 4, seen: 1, now: None },
         ]);
-        assert!(message.contains("face 12 (you saw revision 3, it is now 5)"), "{message}");
-        assert!(message.contains("player 4 (it has been removed or replaced)"), "{message}");
-        assert!(message.contains("Reload"), "{message}");
+        assert!(message.starts_with("nothing was saved"), "{message}");
+        assert!(message.contains("(face 12; player 4, now removed or replaced)"), "{message}");
+        assert!(!message.contains("revision"), "a number means nothing to an editor: {message}");
+        assert!(message.contains("Open it again"), "{message}");
     }
 
     #[test]
