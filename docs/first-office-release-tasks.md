@@ -21,7 +21,7 @@ Release branch `codex/office-release`, source revision `f510f2c`, 11 December 20
 
 | Item | Development setup and evidence |
 |---|---|
-| Host and identity | Windows PC `CONTENT-XPN-PC`, running as `CONTENT-XPN-PC\CG`. The SKWAD server listens on `127.0.0.1:60660` and the private PostgreSQL 16 instance on `127.0.0.1:60659`. The development operator controls both processes. A dedicated office service identity and certificate and backup owners are still to be assigned. |
+| Host and identity | Windows PC `CONTENT-XPN-PC`, running as `CONTENT-XPN-PC\CG`. The SKWAD server listens at `https://127.0.0.1:60660` and the private PostgreSQL 16 instance on `127.0.0.1:60659`. The development operator controls both processes. A dedicated office service identity and certificate and backup owners are still to be assigned. |
 | Accounts and inventory | `admin@example.test` and `editor@example.test` both signed in and received HTTP 200 when listing projects and shoots. Both lists were empty. The current profile had no legacy project key in the WebView storage files checked. Repeat the inventory on any additional editor devices before migration. |
 | Footage, ingest and exports | Under `%LOCALAPPDATA%\SKWAD Office Dev`, use `footage`, `footage\ingest` and `exports`. The fixture in `footage\Task 02 - Five Shoot Pilot` was readable. Temporary create and readback probes passed in ingest and exports. These checks use the current Windows identity. |
 | Second copy | `D:\SKWAD Office Dev Second Copy` passed a temporary write and readback probe. Windows maps `C:` to disk 1, a Samsung 970 EVO Plus NVMe, and `D:` to disk 0, a WDC SATA disk. This provides independent drive failure for the local pilot. Both drives share the PC. |
@@ -35,6 +35,16 @@ Use the folders Arrival, Warmup, Match, Interview and Podium under the pilot foo
 The expected membership and source SHA-256 hashes are in `%LOCALAPPDATA%\SKWAD Office Dev\fixtures\task-02-expected.csv`. Each player should appear in 10 exports across five shoots, with five shared clips and five files left unassigned. The review fixture includes a wrong player on the Match photo, a missing second player on the shared clips and a false assignment on the Podium unassigned photo. Set up the declared initial assignments when running the review test.
 
 The simulated card is in `fixtures\task-02-card\DCIM\100PILOT` and contains the four Match files. Its hashes match the footage fixture. Use `footage\ingest` and the second-copy folder for the ingest trial.
+
+### Task 03 evidence — HTTPS on the Windows development PC
+
+**12 December 2026. Loopback HTTPS and test accounts verified. The office service and second-client checks remain open.**
+
+- Generated a SKWAD self-signed certificate for `127.0.0.1` and `localhost`. The desktop profile pins its SHA-256 fingerprint. The served certificate matched the generated certificate in a TLS 1.3 handshake. Default verification rejected the self-signed certificate, explicit certificate trust returned HTTP 200 from `/health`, and plain HTTP received a TLS alert.
+- Both disposable accounts signed in over HTTPS and used their sessions to list projects. The existing Desktop shortcut opened the installed Windows desktop, and its logs showed the HTTPS server URL and local relay startup.
+- The Desktop and Start menu shortcuts use the per-user launcher in `%LOCALAPPDATA%\SKWAD Office Dev` to bring up PostgreSQL and the HTTPS server before opening the app. The development endpoints both listen on IPv4 loopback.
+- On a second PC, install the client cleanly, resolve and reach the office server name through the intended firewall, verify rejection before accepting an untrusted certificate, compare the fingerprint through a trusted channel, then sign in and list projects. Repeat after rebooting the server host. Check client-address throttling from distinct client addresses. If a proxy is part of the office topology, verify client attribution and media-root restrictions on that path.
+- Separately, install and qualify the Windows service under the dedicated office identity, verify automatic startup after reboot and real NAS access, and record the fresh-install shared-password and account-throttling checks. The loopback pilot runs under the current Windows account.
 
 ### Foundation and office service
 
