@@ -438,7 +438,7 @@ fn print_usage() {
            --cache DIR                 keep rebuildable caches elsewhere\n  \
            --database-url URL          postgres://user:pass@host:port/db\n  \
            --media-roots A;B           folders shoots may be read from; needed unless --bind is loopback\n  \
-           --output-roots A;B          folders exports may be written to (default: the media roots)\n  \
+           --output-roots A;B          separate folders required for exports\n  \
            --tls-cert PEM --tls-key PEM\n  \
            --allowed-origins A,B       extra browser origins allowed to call the API\n  \
            --web-dir DIR               serve a built web bundle at /\n  \

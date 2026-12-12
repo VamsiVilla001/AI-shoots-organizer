@@ -85,7 +85,7 @@ Office service configuration (section 9 gives the required changes and acceptanc
 
 - **Listen on the network:** `SKWAD_SERVER_BIND=0.0.0.0:<port>`. The port is a setting; 8420 is only the default.
 - **Media roots are required** on a network-facing server, as UNC paths on the NAS, for example `SKWAD_SERVER_MEDIA_ROOTS=\\nas\shoots`. Without them the server refuses all folder access. A Windows service cannot see mapped drive letters, so never use `Z:\`-style paths.
-- **Output roots** for exports, for example `SKWAD_SERVER_OUTPUT_ROOTS=\\nas\sorted`. The current fallback allows media-root writes. The office release must refuse exports until a separate output root is configured.
+- **Output roots** for exports, for example `SKWAD_SERVER_OUTPUT_ROOTS=\\nas\sorted`. Configure an existing output root separate from every media root. The export picker and server refuse exports without explicit output roots.
 - **The service needs a NAS account.** `skwad-server install` registers the service under the system account, which most NAS units will not let in. Run the service as a dedicated Windows user that has read access to the shoots and write access to the output folder.
 - **https:** `SKWAD_SERVER_TLS_CERT` and `SKWAD_SERVER_TLS_KEY` point at a certificate and key. The desktop app connects through the system's certificate store, so a self-made certificate has to be trusted once on each client PC; a certificate the company already trusts avoids that.
 - **No web app:** leave `SKWAD_SERVER_WEB_DIR` unset, so the address serves the API and not a web page. Desktop-only is a product decision, not a security boundary: the API still answers anything on the network that signs in.

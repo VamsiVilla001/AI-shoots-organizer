@@ -54,6 +54,16 @@ The simulated card is in `fixtures\task-02-card\DCIM\100PILOT` and contains the 
 - Both fresh bearer tokens returned HTTP 200 after a server restart. Logging out the editor cleared its cookie and returned HTTP 401 on the next authenticated request. After another restart the editor still received HTTP 401 and the administrator still received HTTP 200. After logging out the administrator and restarting again, both bearer tokens returned HTTP 401.
 - All 59 server tests passed against disposable PostgreSQL. The six session-store tests cover idle expiry, legacy retirement and simulated write failures during session creation and revocation.
 
+### Task 05 evidence — separate Windows footage and export roots
+
+**12 December 2026. Local Windows application checks passed.** The HTTPS development server reads from `%LOCALAPPDATA%\SKWAD Office Dev\footage` and exports only to configured destinations in the separate `exports` root. Missing or overlapping output roots are refused.
+
+- The test editor opened the ingest landing folder as a source and the export folder as a destination. Export preview and execution rejected the footage root, ingest landing and a sibling outside both roots with HTTP 403. A real copy export wrote four byte-identical files and a sorting report under `exports\Task 05 - verified export`. All source hashes stayed unchanged.
+- With no configured output root, the output picker and export command returned HTTP 400 and the export tree stayed unchanged. The normal configuration was restored and the HTTPS server was restarted.
+- The ingest CLI copied the four simulated card files into the landing folder and onto the physically separate `D:` copy. The per-copy readback and a separate manifest check passed on both copies. The pilot server indexed all four landing files. The simulated card batch used `--no-release`.
+- All 73 focused server and export-engine tests passed. Export holds Windows directory handles that disallow rename or deletion during writes, checks for redirected components, and publishes staged files by replacing directory entries where overwrite is requested.
+- The local server and ingest both run as the development Windows user. Office rollout still needs the dedicated service identity, read-only NAS footage permissions for that identity, and the authorized ingest writer. Other server read paths still use their original path checks and require separate confinement verification.
+
 ### Foundation and office service
 
 | ID | Depends on | Implementation task | Test that closes the blocker |

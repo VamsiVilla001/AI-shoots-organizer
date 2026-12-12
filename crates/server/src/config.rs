@@ -37,7 +37,7 @@ pub struct ServerConfig {
     /// that listens on the network: see [`ServerConfig::read_reach`].
     pub media_roots: Vec<PathBuf>,
     /// Directories exports and published catalogues may be written under.
-    /// Empty falls back to the media roots: see [`ServerConfig::write_reach`].
+    /// An empty list disables client-selected write destinations.
     pub output_roots: Vec<PathBuf>,
     /// PEM certificate and key. Both or neither.
     pub tls_cert: Option<PathBuf>,
@@ -362,14 +362,20 @@ impl ServerConfig {
         }
     }
 
-    /// Where exports and published catalogues may be written: the output
-    /// roots, or the media roots when there are none.
-    pub fn write_reach(&self) -> Reach {
-        if !self.output_roots.is_empty() {
-            Reach::Within(self.output_roots.clone())
-        } else {
-            self.read_reach()
+    /// Where exports and published catalogues may be written.
+    pub fn write_reach(&self) -> Result<Reach, JailError> {
+        if self.output_roots.is_empty() {
+            return Err(JailError::NoOutputRoots);
         }
+        let media: Vec<_> = self.media_roots.iter().filter_map(|path| path.canonicalize().ok()).collect();
+        for output in &self.output_roots {
+            if let Ok(canonical) = output.canonicalize() {
+                if media.iter().any(|root| canonical.starts_with(root) || root.starts_with(&canonical)) {
+                    return Err(JailError::OverlappingRoots(output.display().to_string()));
+                }
+            }
+        }
+        Ok(Reach::Within(self.output_roots.clone()))
     }
 }
 
@@ -377,6 +383,8 @@ impl ServerConfig {
 #[derive(Debug)]
 pub enum JailError {
     NoRoots,
+    NoOutputRoots,
+    OverlappingRoots(String),
     Unreadable(String),
     Outside(String),
 }
@@ -389,6 +397,8 @@ impl std::fmt::Display for JailError {
                 "this server has no media roots, so it will not open folders for clients; \
                  whoever runs it must set SKWAD_SERVER_MEDIA_ROOTS"
             ),
+            JailError::NoOutputRoots => write!(f, "configure SKWAD_SERVER_OUTPUT_ROOTS before exporting or choosing a publish destination"),
+            JailError::OverlappingRoots(p) => write!(f, "output root {p} overlaps a media root; configure separate folders"),
             JailError::Unreadable(p) => write!(f, "{p} cannot be read"),
             JailError::Outside(p) => write!(f, "{p} is outside the folders this server may use"),
         }
@@ -530,21 +540,17 @@ mod tests {
         let loopback = ServerConfig::default();
         assert!(loopback.bind.ip().is_loopback());
         assert_eq!(loopback.read_reach(), Reach::Anywhere);
-        assert_eq!(loopback.write_reach(), Reach::Anywhere);
+        assert!(matches!(loopback.write_reach(), Err(JailError::NoOutputRoots)));
 
         let network = ServerConfig {
             bind: network_bind(),
             ..Default::default()
         };
         assert_eq!(network.read_reach(), Reach::Nowhere);
-        assert_eq!(network.write_reach(), Reach::Nowhere);
+        assert!(matches!(network.write_reach(), Err(JailError::NoOutputRoots)));
         let here = tempfile::tempdir().unwrap();
         assert!(matches!(
             network.read_reach().resolve(here.path()),
-            Err(JailError::NoRoots)
-        ));
-        assert!(matches!(
-            network.write_reach().resolve_new(&here.path().join("out")),
             Err(JailError::NoRoots)
         ));
     }
@@ -560,16 +566,33 @@ mod tests {
                 ..Default::default()
             };
             assert_eq!(only_media.read_reach(), Reach::Within(vec![media.path().to_path_buf()]));
-            // No output roots: writes fall back to the media roots.
-            assert_eq!(only_media.write_reach(), only_media.read_reach());
+            assert!(matches!(only_media.write_reach(), Err(JailError::NoOutputRoots)));
+
+            let nested = media.path().join("sorted");
+            std::fs::create_dir_all(&nested).unwrap();
+            let overlapping = ServerConfig {
+                output_roots: vec![nested],
+                ..only_media.clone()
+            };
+            assert!(matches!(overlapping.write_reach(), Err(JailError::OverlappingRoots(_))));
+            let parent = tempfile::tempdir().unwrap();
+            let nested_media = parent.path().join("footage");
+            std::fs::create_dir(&nested_media).unwrap();
+            let enclosing = ServerConfig {
+                media_roots: vec![nested_media],
+                output_roots: vec![parent.path().to_path_buf()],
+                ..only_media.clone()
+            };
+            assert!(matches!(enclosing.write_reach(), Err(JailError::OverlappingRoots(_))));
 
             let both = ServerConfig {
                 output_roots: vec![output.path().to_path_buf()],
                 ..only_media.clone()
             };
-            assert!(both.write_reach().resolve_new(&output.path().join("sorted")).is_ok());
+            let writes = both.write_reach().unwrap();
+            assert!(writes.resolve_new(&output.path().join("sorted")).is_ok());
             assert!(matches!(
-                both.write_reach().resolve_new(&media.path().join("sorted")),
+                writes.resolve_new(&media.path().join("sorted")),
                 Err(JailError::Outside(_))
             ));
             assert!(both.read_reach().resolve(media.path()).is_ok());

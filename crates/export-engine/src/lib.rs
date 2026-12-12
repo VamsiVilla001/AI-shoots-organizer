@@ -255,7 +255,7 @@ pub fn execute(
     mut should_continue: impl FnMut() -> bool,
     mut on_progress: impl FnMut(ExportProgress),
 ) -> Result<ExportProgress> {
-    std::fs::create_dir_all(destination)
+    let _destination_guard = prepare_output_dir(destination, destination)
         .map_err(|e| ExportError::Destination(format!("{}: {e}", destination.display())))?;
 
     let mut progress = ExportProgress::default();
@@ -265,17 +265,21 @@ pub fn execute(
             return Err(ExportError::Cancelled);
         }
 
+        if item.relative.as_os_str().is_empty()
+            || !item.relative.components().all(|component| matches!(component, std::path::Component::Normal(_)))
+        {
+            return Err(ExportError::Destination(item.relative.display().to_string()));
+        }
         let logical = destination.join(&item.relative);
         let target = match options.delivery {
             ExportDelivery::Shortcut => native_shortcut_path(&logical),
             ExportDelivery::Copy => logical,
         };
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| ExportError::Io {
-                path: parent.display().to_string(),
-                message: e.to_string(),
-            })?;
-        }
+        let parent = target.parent().unwrap_or_else(|| Path::new("."));
+        let _parent_guard = prepare_output_dir(destination, parent).map_err(|e| ExportError::Io {
+            path: parent.display().to_string(),
+            message: e.to_string(),
+        })?;
 
         let final_target = match (target.exists(), options.existing) {
             (true, ExistingFilePolicy::Skip) => {
@@ -287,10 +291,7 @@ pub fn execute(
             _ => target,
         };
 
-        match options.delivery {
-            ExportDelivery::Shortcut => create_native_shortcut(&item.source, &final_target)?,
-            ExportDelivery::Copy => copy_original(&item.source, &final_target, options.preserve_metadata)?,
-        }
+        write_output(item, destination, &final_target, options)?;
 
         progress.files_done += 1;
         progress.bytes_done += std::fs::metadata(&final_target)
@@ -349,7 +350,115 @@ pub fn write_manifest(plan: &ExportPlan, destination: &Path, delivery: ExportDel
         let _ = writeln!(report, "  {name}\t<- {}", item.source.display());
     }
 
-    std::fs::write(destination.join(MANIFEST_FILENAME), report)
+    use std::io::Write as _;
+    let path = destination.join(MANIFEST_FILENAME);
+    let _guard = prepare_output_dir(destination, destination)?;
+    reject_output_redirects(destination, &path)?;
+    let mut staged = tempfile::NamedTempFile::new_in(destination)?;
+    staged.write_all(report.as_bytes())?;
+    reject_output_redirects(destination, &path)?;
+    staged.persist(path)?;
+    Ok(())
+}
+
+/// Inspect the actual output paths, including generated subfolders, before
+/// creating directories or replacing files.
+fn reject_output_redirects(destination: &Path, path: &Path) -> std::io::Result<()> {
+    for ancestor in path.ancestors().filter(|ancestor| {
+        !ancestor.as_os_str().is_empty() && (cfg!(windows) || ancestor.starts_with(destination))
+    }) {
+        let metadata = match std::fs::symlink_metadata(ancestor) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        #[cfg(windows)]
+        let is_reparse = {
+            use std::os::windows::fs::MetadataExt;
+            metadata.file_attributes() & 0x400 != 0 // FILE_ATTRIBUTE_REPARSE_POINT
+        };
+        #[cfg(not(windows))]
+        let is_reparse = metadata.file_type().is_symlink();
+        if is_reparse {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("output path contains a redirected component: {}", ancestor.display()),
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn prepare_output_dir(_destination: &Path, path: &Path) -> std::io::Result<Vec<std::fs::File>> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    let ancestors: Vec<_> = path.ancestors().filter(|dir| !dir.as_os_str().is_empty()).collect();
+    let mut guards = Vec::with_capacity(ancestors.len());
+    for dir in ancestors.into_iter().rev() {
+        let open = || {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0x3) // FILE_SHARE_READ | FILE_SHARE_WRITE, without deletion or rename
+                .custom_flags(0x02200000) // FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT
+                .open(dir)
+        };
+        let handle = match open() {
+            Ok(handle) => handle,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                match std::fs::create_dir(dir) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(error) => return Err(error),
+                }
+                open()?
+            }
+            Err(error) => return Err(error),
+        };
+        let metadata = handle.metadata()?;
+        if !metadata.is_dir() || metadata.file_attributes() & 0x400 != 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("output folder is not a regular directory: {}", dir.display()),
+            ));
+        }
+        guards.push(handle);
+    }
+    Ok(guards)
+}
+
+#[cfg(not(windows))]
+fn prepare_output_dir(destination: &Path, path: &Path) -> std::io::Result<Vec<std::fs::File>> {
+    reject_output_redirects(destination, path)?;
+    std::fs::create_dir_all(path)?;
+    Ok(Vec::new())
+}
+
+fn write_output(item: &ExportItem, destination: &Path, target: &Path, options: &ExportOptions) -> Result<()> {
+    let error_at_target = |error: std::io::Error| ExportError::Io {
+        path: target.display().to_string(),
+        message: error.to_string(),
+    };
+    reject_output_redirects(destination, target).map_err(error_at_target)?;
+    // Publish a new file, without writing through any existing directory entry.
+    let parent = target.parent().unwrap_or_else(|| Path::new("."));
+    let staged = tempfile::tempdir_in(parent).map_err(error_at_target)?;
+    let name = target.file_name().ok_or_else(|| ExportError::Destination(target.display().to_string()))?;
+    let path = staged.path().join(name);
+    let staged_file = tempfile::TempPath::try_from_path(path).map_err(error_at_target)?;
+    write_delivery(item, &staged_file, options)?;
+    reject_output_redirects(destination, target).map_err(error_at_target)?;
+    let result = match options.existing {
+        ExistingFilePolicy::Overwrite => staged_file.persist(target),
+        _ => staged_file.persist_noclobber(target),
+    };
+    result.map_err(|error| error_at_target(error.error))
+}
+
+fn write_delivery(item: &ExportItem, path: &Path, options: &ExportOptions) -> Result<()> {
+    match options.delivery {
+        ExportDelivery::Shortcut => create_native_shortcut(&item.source, path),
+        ExportDelivery::Copy => copy_original(&item.source, path, options.preserve_metadata),
+    }
 }
 
 fn next_free_name(target: &Path) -> PathBuf {
@@ -490,6 +599,19 @@ fn create_native_shortcut(_source: &Path, target: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn an_open_output_folder_cannot_be_renamed_during_export() {
+        let root = tempfile::tempdir().unwrap();
+        let output = root.path().join("exports");
+        let child = output.join("player");
+        let moved = root.path().join("renamed");
+        let guards = prepare_output_dir(&output, &child).unwrap();
+        assert!(std::fs::rename(&output, &moved).is_err());
+        drop(guards);
+        std::fs::rename(output, moved).unwrap();
+    }
 
     fn file(name: &str, is_video: bool) -> SourceFile {
         SourceFile {

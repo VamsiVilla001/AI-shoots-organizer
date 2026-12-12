@@ -441,7 +441,7 @@ the operator's view.
    | `SKWAD_SERVER_LIBRARY` | the library folder (models, auth, caches) |
    | `SKWAD_DATABASE_URL` | `postgres://user:pass@host:5432/skwad` |
    | `SKWAD_SERVER_MEDIA_ROOTS` | **required when `SKWAD_SERVER_BIND` is not loopback.** The folders clients may read from: the folder browser and every command that reads a folder or file a client names (a shoot's source, reference photos, a roster file, a catalogue's library) are confined to them. A share a client offers as `\\this-machine\share` has to be inside one of them too. Unset on a server that listens on the network, all of those are refused with a message saying so; unset on a loopback server (the one behind the desktop app) they are not confined |
-   | `SKWAD_SERVER_OUTPUT_ROOTS` | the folders exports and published catalogues may be written to. Unset, the media roots apply. A destination that does not exist yet is fine as long as the nearest folder that does lies inside a root |
+   | `SKWAD_SERVER_OUTPUT_ROOTS` | separate folders for exports and client-selected catalogue destinations. The server refuses those writes when this setting is empty or an output root overlaps a media root. New destinations may be created inside an existing output root |
    | `SKWAD_SERVER_TLS_CERT` / `_KEY` | PEM pair; use TLS beyond a trusted LAN. `skwad-server tls create` makes one (see below) |
    | `SKWAD_SERVER_LOCAL_ANALYSIS` | `false` on a server with no GPU: it scans, indexes and finishes, and leaves every analysis to enrolled workers |
 

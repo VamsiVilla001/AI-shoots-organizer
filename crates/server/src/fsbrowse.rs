@@ -74,8 +74,8 @@ pub struct RootsQuery {
 }
 
 /// A folder to read from (a shoot's source: the media roots), or one an
-/// export is written to (the output roots, or the media roots when there are
-/// none). The same rules the commands themselves follow, so the picker never
+/// export is written to (the output roots). The same rules the commands
+/// themselves follow, so the picker never
 /// offers a folder the command would refuse, or refuses one it would accept.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -85,9 +85,9 @@ pub enum Purpose {
     Output,
 }
 
-fn reach_for(state: &ServerState, purpose: Purpose) -> Reach {
+fn reach_for(state: &ServerState, purpose: Purpose) -> Result<Reach, JailError> {
     match purpose {
-        Purpose::Source => state.config.read_reach(),
+        Purpose::Source => Ok(state.config.read_reach()),
         Purpose::Output => state.config.write_reach(),
     }
 }
@@ -99,8 +99,8 @@ pub async fn roots(
     State(state): State<Arc<ServerState>>,
     Query(query): Query<RootsQuery>,
 ) -> ApiResult<Json<Vec<FsRoot>>> {
-    let reach = reach_for(&state, query.purpose);
     let listing = blocking(move || {
+        let reach = reach_for(&state, query.purpose)?;
         let roots = match reach {
             Reach::Within(roots) => roots,
             Reach::Anywhere => machine_drives(),
@@ -139,9 +139,9 @@ pub async fn list(
     State(state): State<Arc<ServerState>>,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Json<FsListing>> {
-    let reach = reach_for(&state, query.purpose);
     let requested = PathBuf::from(&query.path);
     let listing = blocking(move || {
+        let reach = reach_for(&state, query.purpose)?;
         let canonical = reach.resolve(&requested)?;
 
         let mut directories = Vec::new();

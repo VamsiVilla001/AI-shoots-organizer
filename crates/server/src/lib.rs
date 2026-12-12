@@ -144,8 +144,8 @@ pub fn boot_with(config: ServerConfig, paths: AppPaths, db: Database) -> anyhow:
     match config.read_reach() {
         config::Reach::Within(_) => {}
         config::Reach::Anywhere => tracing::warn!(
-            "no SKWAD_SERVER_MEDIA_ROOTS configured: signed-in users can browse, index, read from and \
-             export to any folder this machine can reach. That is allowed because this server only \
+            "no SKWAD_SERVER_MEDIA_ROOTS configured: signed-in users can browse, index and read from \
+             any folder this machine can reach. That is allowed because this server only \
              listens on this machine ({}).",
             config.bind
         ),
@@ -315,11 +315,11 @@ async fn invoke(
     // places a command writes to as well.
     if confine::applies(&command) {
         let read = state.config.read_reach();
-        let write = state.config.write_reach();
+        let config_state = Arc::clone(&state);
         let library = state.core.paths.root.clone();
         let name = command.clone();
         args = blocking(move || {
-            confine::confine_arguments(&name, &mut args, &read, &write, &library)?;
+            confine::confine_arguments(&name, &mut args, &read, || config_state.config.write_reach(), &library)?;
             Ok(args)
         })
         .await?;

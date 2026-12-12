@@ -1033,6 +1033,7 @@ async fn a_network_server_without_media_roots_opens_no_folder_for_anyone() {
 async fn an_export_cannot_be_written_outside_the_output_roots() {
     let h = harness_with(|config, dir| {
         std::fs::create_dir_all(dir.join("sorted")).unwrap();
+        config.media_roots = vec![dir.join("shoots")];
         config.output_roots = vec![dir.join("sorted")];
     });
     add_user(&h, "editor@example.com", "correct horse battery", skwad_app_core::api::UserRole::Member);

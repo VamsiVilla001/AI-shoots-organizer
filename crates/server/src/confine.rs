@@ -9,15 +9,14 @@
 //! * a path to **read** (a shoot's source, reference photos, a roster file)
 //!   must exist and sit inside [`ServerConfig::read_reach`], the media roots;
 //! * a path to **write** (an export or a published catalogue) must sit
-//!   inside [`ServerConfig::write_reach`], the output roots or else the media
+//!   inside [`ServerConfig::write_reach`], the explicitly configured output
 //!   roots. It does not have to exist yet.
 //!
 //! `..`, symlinks and absolute paths elsewhere fail closed, and an accepted
 //! path is replaced by its canonical form, so the command works on the
-//! folder that was checked and not on another spelling of it. A server on
-//! loopback with no roots configured confines nothing and leaves the
-//! arguments exactly as they came; one that listens on the network with no
-//! roots refuses them all.
+//! folder that was checked and not on another spelling of it. Loopback
+//! servers without media roots allow local reads. Client-selected writes
+//! always require distinct output roots.
 //!
 //! The check and the command are two steps, so a folder swapped for a link
 //! between them is not caught here. Closing that needs the files opened
@@ -34,7 +33,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::catalogues::INBOX;
-use crate::config::{resolve_new_within_roots, resolve_within_roots, JailError, Reach};
+use crate::config::{resolve_within_roots, JailError, Reach};
 
 /// Commands that read from a path the caller names, and the JSON arguments
 /// (camelCase, as they arrive) that hold those paths. An argument may be one
@@ -70,7 +69,7 @@ pub fn confine_arguments(
     command: &str,
     args: &mut Value,
     read: &Reach,
-    write: &Reach,
+    write: impl Fn() -> Result<Reach, JailError>,
     library_root: &Path,
 ) -> Result<(), JailError> {
     if let Some((_, names)) = READS.iter().find(|(name, _)| *name == command) {
@@ -86,16 +85,14 @@ pub fn confine_arguments(
         }
     }
     if let Some((_, names)) = WRITES.iter().find(|(name, _)| *name == command) {
-        if let Some(roots) = roots_of(write) {
-            each_path(args, names, |path| {
-                if path.trim().is_empty() {
-                    return Ok(path.to_owned());
-                }
-                Ok(resolve_new_within_roots(Path::new(path), &roots)?
-                    .to_string_lossy()
-                    .into_owned())
-            })?;
-        }
+        // A catalogue without a destination uses the server-owned outbox.
+        each_path(args, names, |path| {
+            if command == "publish_skwad" && path.trim().is_empty() {
+                return Ok(path.to_owned());
+            }
+            let reach = write()?;
+            Ok(reach.resolve_new(Path::new(path))?.to_string_lossy().into_owned())
+        })?;
     }
     Ok(())
 }
@@ -151,10 +148,9 @@ mod tests {
     }
 
     impl Folders {
-        /// Media roots only: reads and writes are both held to `root`.
+        /// Media roots only: reads are held to `root`.
         fn media_only(&self) -> (Reach, Reach) {
-            let reach = Reach::Within(vec![self.root.clone()]);
-            (reach.clone(), reach)
+            (Reach::Within(vec![self.root.clone()]), Reach::Nowhere)
         }
 
         /// Reads from `root`, writes to `output`.
@@ -193,7 +189,7 @@ mod tests {
     }
 
     fn confine(f: &Folders, command: &str, args: &mut Value, reach: (Reach, Reach)) -> Result<(), JailError> {
-        confine_arguments(command, args, &reach.0, &reach.1, &f.library)
+        confine_arguments(command, args, &reach.0, || Ok(reach.1.clone()), &f.library)
     }
 
     #[test]
@@ -313,12 +309,14 @@ mod tests {
     }
 
     #[test]
-    fn without_output_roots_an_export_is_held_to_the_media_roots() {
+    fn without_output_roots_an_export_is_refused() {
         let f = folders();
-        let mut args = json!({ "shootId": 1, "destination": text(&f.root.join("exported")), "options": {} });
-        confine(&f, "start_export", &mut args, f.media_only()).unwrap();
-        let mut args = json!({ "shootId": 1, "destination": text(&f.output.join("exported")), "options": {} });
-        assert!(confine(&f, "start_export", &mut args, f.media_only()).is_err());
+        for root in [&f.root, &f.output] {
+            let mut args = json!({ "shootId": 1, "destination": text(&root.join("exported")), "options": {} });
+            let result = confine_arguments("start_export", &mut args, &f.media_only().0,
+                || Err(JailError::NoOutputRoots), &f.library);
+            assert!(matches!(result, Err(JailError::NoOutputRoots)));
+        }
     }
 
     #[test]
@@ -362,18 +360,12 @@ mod tests {
     }
 
     #[test]
-    fn a_loopback_server_without_roots_confines_nothing_like_the_browser() {
+    fn a_loopback_server_without_media_roots_keeps_local_reads() {
         let f = folders();
-        let anywhere = || (Reach::Anywhere, Reach::Anywhere);
         let before = json!({ "name": "x", "sourcePath": text(&f.outside.join("..").join("private")) });
         let mut args = before.clone();
-        confine(&f, "create_shoot", &mut args, anywhere()).unwrap();
+        confine(&f, "create_shoot", &mut args, (Reach::Anywhere, Reach::Nowhere)).unwrap();
         assert_eq!(args, before, "the argument is not even respelled");
-
-        let before = json!({ "shootId": 1, "destination": text(&f.outside.join("exported")), "options": {} });
-        let mut args = before.clone();
-        confine(&f, "start_export", &mut args, anywhere()).unwrap();
-        assert_eq!(args, before);
     }
 
     #[test]
