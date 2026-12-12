@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use skwad_ingest::batch::{default_tool, Batch, BatchSpec, Progress, RunOptions};
 use skwad_ingest::cli;
 use skwad_ingest::manifest::CardInfo;
+use skwad_ingest::storage::{Backing, Probe};
 use skwad_ingest::{marker, IngestError};
 
 struct Dirs {
@@ -57,9 +58,22 @@ struct Ran {
     err: String,
 }
 
+/// These folders are siblings on one disk. This answers as a NAS and a laptop would.
+fn two_drives(folder: &Path) -> Backing {
+    let on_the_nas = folder.components().any(|part| part.as_os_str() == "child-nas");
+    Backing {
+        disks: vec![if on_the_nas { 1 } else { 2 }],
+        volumes: Vec::new(),
+    }
+}
+
 fn run(args: &[String]) -> Ran {
+    run_on(args, two_drives)
+}
+
+fn run_on(args: &[String], storage: Probe) -> Ran {
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let code = cli::run(args, &mut out, &mut err);
+    let code = cli::run_with_storage(args, &mut out, &mut err, storage);
     Ran {
         code,
         out: String::from_utf8(out).unwrap(),
@@ -132,6 +146,8 @@ fn interrupted_batch(d: &Dirs, files: usize) -> String {
         copy2_root: d.laptop.clone(),
         batch_id: None,
         tool: default_tool(),
+        storage: two_drives,
+        storage_approved: false,
     })
     .unwrap();
     let cancel = AtomicBool::new(false);
@@ -224,6 +240,35 @@ fn quick_verification_is_something_you_ask_for() {
         "{}",
         ran.out
     );
+}
+
+#[test]
+fn storage_that_cannot_be_named_needs_the_operators_approval() {
+    fn nothing_known(_: &Path) -> Backing {
+        Backing::default()
+    }
+
+    let d = dirs();
+    let ran = run_on(&copy_args(&d, &[]), nothing_known);
+    assert_eq!(ran.code, 1, "{}", ran.out);
+    assert!(
+        ran.out.contains("DO NOT FORMAT THE CARD") && ran.out.contains("cannot tell"),
+        "{}",
+        ran.out
+    );
+    assert!(!ran.out.contains("SAFE TO FORMAT"));
+    assert!(
+        ran.err.contains("Warning:"),
+        "said before the copies were made: {}",
+        ran.err
+    );
+
+    // The batch is whole, so the operator's word is all the same command still needs.
+    let id = batch_id(&ran);
+    let approved = run_on(&copy_args(&d, &["--resume", &id, "--storage-approved"]), nothing_known);
+    assert_eq!(approved.code, 0, "{}\n{}", approved.out, approved.err);
+    assert!(approved.out.contains("SAFE TO FORMAT THE CARD"), "{}", approved.out);
+    assert!(!approved.err.contains("Warning:"), "{}", approved.err);
 }
 
 #[test]
@@ -467,13 +512,22 @@ fn the_real_program_reports_through_its_exit_code() {
     assert_eq!(status(&["--help"]).status.code(), Some(0));
     assert_eq!(status(&["frobnicate"]).status.code(), Some(2));
 
+    // The real program asks the real operating system. Its two copies here are sibling folders on
+    // one disk, which is one copy as far as a failed drive goes: it makes both and keeps the card,
+    // whatever the operator is said to have approved.
     let d = dirs();
-    let real = std::process::Command::new(program)
-        .args(copy_args(&d, &[]))
-        .output()
-        .unwrap();
-    assert_eq!(real.status.code(), Some(0), "{}", String::from_utf8_lossy(&real.stderr));
-    assert!(String::from_utf8_lossy(&real.stdout).contains("SAFE TO FORMAT THE CARD"));
+    for extra in [&[][..], &["--storage-approved"]] {
+        let real = std::process::Command::new(program)
+            .args(copy_args(&d, extra))
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&real.stdout);
+        assert_eq!(real.status.code(), Some(1), "{stdout}");
+        assert!(
+            stdout.contains("DO NOT FORMAT THE CARD") && !stdout.contains("SAFE TO FORMAT"),
+            "{stdout}"
+        );
+    }
 
     fs::remove_dir_all(&d.card).unwrap();
     fs::create_dir(&d.card).unwrap();

@@ -7,6 +7,7 @@ use skwad_ingest::batch::{default_tool, Batch, BatchSpec, BatchState, Progress, 
 use skwad_ingest::importer::promote;
 use skwad_ingest::manifest::{CardInfo, Manifest};
 use skwad_ingest::marker;
+use skwad_ingest::storage::Backing;
 
 struct Venue {
     _root: tempfile::TempDir,
@@ -62,6 +63,17 @@ fn spec(venue: &Venue, child_id: &str, batch_id: Option<&str>) -> BatchSpec {
         copy2_root: venue.laptop.clone(),
         batch_id: batch_id.map(str::to_string),
         tool: default_tool(),
+        storage: two_drives,
+        storage_approved: false,
+    }
+}
+
+/// The venue's folders are siblings on one disk. This answers as a NAS and a laptop would.
+fn two_drives(folder: &Path) -> Backing {
+    let on_the_nas = folder.components().any(|part| part.as_os_str() == "child-nas");
+    Backing {
+        disks: vec![if on_the_nas { 1 } else { 2 }],
+        volumes: Vec::new(),
     }
 }
 

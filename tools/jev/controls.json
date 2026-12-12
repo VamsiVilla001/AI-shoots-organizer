@@ -11,7 +11,8 @@
    "iam use today": "No code in this repository calls IAM yet.",
    "decision": "This app will be its own service in IAM, with its own OIDC app registration and its own agent key. It will not use SKWAD Wall's IAM configuration or key.",
    "gpu embedding": "On a GPU provider the face embedder sends one face at a time (maximum batch 1). On the CPU provider it sends up to 8.",
-   "group size": "Files are grouped by how many people they contain. Counts of 10 or more share one album named 10+ persons, and the filter for size 10 matches 10 or more."
+   "group size": "Files are grouped by how many people they contain. Counts of 10 or more share one album named 10+ persons, and the filter for size 10 matches 10 or more.",
+   "card release": "Card import releases the card (Safe to format) only when its two copies are on separate storage. Two copies the operating system shows on one disk, volume or share are refused, and the operator's approval does not change that. The approval only counts for storage the operating system cannot name, such as a network share."
   }
  },
  "questions": {
@@ -28,6 +29,7 @@
   "c_gpu_batch": { "type": "noul", "instructions": "Does the embedder send more than one face at a time on a GPU provider?", "expect": "no" },
   "c_cpu_batch": { "type": "noul", "instructions": "Does the embedder send up to 8 faces at a time on the CPU provider?", "expect": "yes" },
   "c_twelve": { "type": "noul", "instructions": "Does a photo with 12 people land in the 10+ persons album?", "expect": "yes" },
-  "c_ten_filter": { "type": "noul", "instructions": "Does the filter for size 10 match only files with exactly 10 people?", "expect": "no" }
+  "c_ten_filter": { "type": "noul", "instructions": "Does the filter for size 10 match only files with exactly 10 people?", "expect": "no" },
+  "c_one_disk_approved": { "type": "noul", "instructions": "Can the operator's approval release a card whose two copies are on one disk?", "expect": "no" }
  }
 }

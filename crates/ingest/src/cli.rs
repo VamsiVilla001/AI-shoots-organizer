@@ -24,6 +24,7 @@ use crate::error::IngestError;
 use crate::importer::promote;
 use crate::manifest::{check_directory, CardInfo, DirectoryReport, Manifest};
 use crate::marker;
+use crate::storage::{self, Probe};
 
 pub const EXIT_OK: i32 = 0;
 pub const EXIT_PROBLEM: i32 = 1;
@@ -37,6 +38,7 @@ USAGE
                        --event <slug> --shooter <id>
                        [--card-serial <text>] [--camera <text>]
                        [--resume <batch id>] [--verify full|quick] [--no-release]
+                       [--storage-approved]
   skwad-ingest status  --laptop <folder> --event <slug> --shooter <id>
   skwad-ingest check   <batch folder>
   skwad-ingest promote --landing <batch folder> --parent <folder>
@@ -48,6 +50,10 @@ copy      Copies the card to the child NAS (copy 1) and to the laptop (copy 2), 
           formatted. After an interruption run the same command with --resume <batch id>.
           --verify full (the default) reads both copies again before releasing the card.
           --verify quick only checks that every file is present at its recorded size.
+          The card is released only when the two copies are on separate storage. Two folders
+          on one disk or one share never count. Where the tool cannot tell, as with a network
+          share, --storage-approved says the office operator has traced the two folders to
+          separate storage.
 status    Lists the batches whose card has not been released yet.
 check     Re-hashes a batch folder against its manifest and lists every problem.
 promote   Office step: verifies a batch folder and copies what is verified into the library
@@ -78,7 +84,13 @@ type CliResult = Result<i32, CliError>;
 
 /// Runs one command line (without the program name) and returns the exit code.
 pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
-    match dispatch(args, out, err) {
+    run_with_storage(args, out, err, storage::probe)
+}
+
+/// [`run`], asking `storage` what a copy folder is stored on instead of the operating system.
+/// For tests, whose folders all sit on one disk.
+pub fn run_with_storage(args: &[String], out: &mut dyn Write, err: &mut dyn Write, storage: Probe) -> i32 {
+    match dispatch(args, out, err, storage) {
         Ok(code) => code,
         Err(CliError::Usage(message)) => {
             let _ = writeln!(err, "{message}\n\n{USAGE}");
@@ -91,12 +103,12 @@ pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     }
 }
 
-fn dispatch(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> CliResult {
+fn dispatch(args: &[String], out: &mut dyn Write, err: &mut dyn Write, storage: Probe) -> CliResult {
     let Some((command, rest)) = args.split_first() else {
         return Err(CliError::Usage("no command given".into()));
     };
     match command.as_str() {
-        "copy" => copy(rest, out, err),
+        "copy" => copy(rest, out, err, storage),
         "status" => status(rest, out),
         "check" => check(rest, out),
         "promote" => promote_command(rest, out),
@@ -173,7 +185,7 @@ fn parse(args: &[String], valued: &[&str], switches: &[&str], positional: usize)
     Ok(parsed)
 }
 
-fn copy(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> CliResult {
+fn copy(args: &[String], out: &mut dyn Write, err: &mut dyn Write, storage: Probe) -> CliResult {
     let p = parse(
         args,
         &[
@@ -187,7 +199,7 @@ fn copy(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> CliResult 
             "resume",
             "verify",
         ],
-        &["no-release"],
+        &["no-release", "storage-approved"],
         0,
     )?;
     let card = p.path("card")?;
@@ -229,6 +241,8 @@ fn copy(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> CliResult 
         copy2_root: laptop,
         batch_id: resume,
         tool: default_tool(),
+        storage,
+        storage_approved: p.has("storage-approved"),
     })?;
 
     let total = batch.planned().len();
@@ -247,6 +261,11 @@ fn copy(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> CliResult 
             "Not ingested (links and special files): {}",
             batch.skipped().join(", ")
         )?;
+    }
+    if !p.has("no-release") {
+        if let Err(refusal) = batch.check_storage() {
+            writeln!(err, "Warning: {refusal}. The copies will still be made.")?;
+        }
     }
 
     let mut done = [0usize; 2];
@@ -299,7 +318,10 @@ fn copy(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> CliResult 
         }
         Err(error) => {
             writeln!(out, "DO NOT FORMAT THE CARD. {error}")?;
-            writeln!(out, "Run the same command again with --resume {batch_id} to carry on.")?;
+            // Running it again does not move a copy to other storage.
+            if batch.check_storage().is_ok() {
+                writeln!(out, "Run the same command again with --resume {batch_id} to carry on.")?;
+            }
             Ok(EXIT_PROBLEM)
         }
     }
