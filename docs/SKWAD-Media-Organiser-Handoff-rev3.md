@@ -184,7 +184,7 @@ The server works and its tests pass. This is what is left, most important first.
 |---|---|
 | Push the two security commits (`580db50`, `607704a`) | Local only. Needs the owner's go-ahead |
 | A late worker result is stored after its lease has lapsed | Open. Validate the lease, replace the analysis and settle the job in the same transaction |
-| Session tokens are kept in clear text in `auth/sessions.json` | Open. Store a hash |
+| Session tokens are kept in clear text in `auth/sessions.json` | Fixed and verified on the Windows development server. Store digests, expire legacy plaintext sessions and persist logout across restart. |
 | A path is checked, then used in a second step | Open. A folder swapped for a link in between is not caught |
 | Behind a reverse proxy on the same machine, the per-address sign-in limit does nothing, and a loopback server with no media roots stays open | Open. Document or add a trusted-proxy setting |
 | One clippy error in `crates/server/src/service.rs` (a duplicated attribute) | Open. It predates the security work |

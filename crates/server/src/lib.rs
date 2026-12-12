@@ -158,7 +158,8 @@ pub fn boot_with(config: ServerConfig, paths: AppPaths, db: Database) -> anyhow:
     }
 
     let auth_dir = core.paths.root.join("auth");
-    let sessions = SessionStore::open(&auth_dir, Duration::from_secs(config.session_ttl_hours * 3600));
+    let sessions = SessionStore::open(&auth_dir, Duration::from_secs(config.session_ttl_hours * 3600))
+        .map_err(|error| anyhow::anyhow!("could not open the session store in {}: {error}", auth_dir.display()))?;
 
     // Workers start immediately so an import interrupted by a previous run
     // resumes without anyone having to ask.
@@ -395,28 +396,35 @@ async fn invoke(
             let signed_in = result.get("authenticatedOnce").and_then(|v| v.as_bool()) == Some(true);
             if signed_in {
                 let identity = blocking(move || Ok(ctx.identity.load()?)).await?;
-                let record = state.sessions.create(skwad_app_core::api::SessionUser {
-                    account_id: identity.account_id,
-                    email: identity.email,
-                    display_name: identity.display_name,
-                });
+                let session_state = Arc::clone(&state);
+                let token = blocking(move || {
+                    let user = skwad_app_core::api::SessionUser {
+                        account_id: identity.account_id,
+                        email: identity.email,
+                        display_name: identity.display_name,
+                    };
+                    session_state.sessions.create(user)
+                        .map_err(|error| ApiError::internal(format!("could not save the session: {error}")))
+                })
+                .await?;
                 response_headers.push((
                     header::SET_COOKIE,
                     auth::session_cookie(
-                        &record.token,
+                        &token,
                         Duration::from_secs(state.config.session_ttl_hours * 3600),
                         state.config.tls_enabled(),
                     ),
                 ));
-                response_headers.push((
-                    header::HeaderName::from_static(auth::SESSION_HEADER),
-                    record.token.clone(),
-                ));
+                response_headers.push((header::HeaderName::from_static(auth::SESSION_HEADER), token));
             }
         }
         "sign_out_skwad" | "clear_authenticated_session" => {
-            if let Some(session) = &session {
-                state.sessions.revoke(&session.token);
+            if let Some(session) = session {
+                blocking(move || {
+                    state.sessions.revoke(&session.token_hash)
+                        .map_err(|error| ApiError::internal(format!("could not revoke the session on disk: {error}")))
+                })
+                .await?;
             }
             response_headers.push((header::SET_COOKIE, auth::clear_cookie()));
         }

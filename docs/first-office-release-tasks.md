@@ -46,6 +46,14 @@ The simulated card is in `fixtures\task-02-card\DCIM\100PILOT` and contains the 
 - On a second PC, install the client cleanly, resolve and reach the office server name through the intended firewall, verify rejection before accepting an untrusted certificate, compare the fingerprint through a trusted channel, then sign in and list projects. Repeat after rebooting the server host. Check client-address throttling from distinct client addresses. If a proxy is part of the office topology, verify client attribution and media-root restrictions on that path.
 - Separately, install and qualify the Windows service under the dedicated office identity, verify automatic startup after reboot and real NAS access, and record the fresh-install shared-password and account-throttling checks. The loopback pilot runs under the current Windows account.
 
+### Task 04 evidence — durable session hashes on Windows
+
+**12 December 2026. Local HTTPS acceptance passed.** The upgraded Windows development server replaced seven plaintext session records and rejected all seven old tokens with HTTP 401. The upgrade expires plaintext-era sessions once, so affected users sign in again.
+
+- Both disposable accounts signed in over HTTPS. The new session file contained BLAKE3 digests and session metadata. Neither issued bearer value appeared on disk, and presenting the stored digests returned HTTP 401.
+- Both fresh bearer tokens returned HTTP 200 after a server restart. Logging out the editor cleared its cookie and returned HTTP 401 on the next authenticated request. After another restart the editor still received HTTP 401 and the administrator still received HTTP 200. After logging out the administrator and restarting again, both bearer tokens returned HTTP 401.
+- All 59 server tests passed against disposable PostgreSQL. The six session-store tests cover idle expiry, legacy retirement and simulated write failures during session creation and revocation.
+
 ### Foundation and office service
 
 | ID | Depends on | Implementation task | Test that closes the blocker |

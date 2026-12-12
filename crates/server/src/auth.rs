@@ -14,10 +14,12 @@
 //! * `?token=<token>` — for those same three from a page served elsewhere
 //!   (the desktop client's webview), where a cookie is never sent.
 //!
-//! Sessions are kept in memory and mirrored to `auth/sessions.json` so a
-//! restart does not sign everybody out.
+//! Only BLAKE3 token digests are stored in memory and on disk. The bearer
+//! token is returned once when issued. Legacy plaintext sessions expire on
+//! upgrade because their tokens were previously exposed in the session file.
 
 use std::collections::HashMap;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -32,14 +34,24 @@ pub const COOKIE_NAME: &str = "skwad_session";
 pub const SESSION_HEADER: &str = "x-skwad-session-token";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SessionRecord {
-    pub token: String,
+    pub(crate) token_hash: String,
     pub account_id: String,
     pub email: String,
     pub display_name: String,
     pub created_at: u64,
     pub last_seen: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum StoredSession {
+    Hashed(SessionRecord),
+    Legacy {
+        #[serde(rename = "token")]
+        _token: serde::de::IgnoredAny,
+    },
 }
 
 impl SessionRecord {
@@ -57,8 +69,12 @@ fn now_secs() -> u64 {
 }
 
 fn new_token() -> String {
-    // Two v4 UUIDs: 256 bits of operating-system randomness, hex.
+    // Two v4 UUIDs, with 244 random bits after version and variant fields.
     format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple())
+}
+
+fn token_hash(token: &str) -> String {
+    blake3::hash(token.as_bytes()).to_hex().to_string()
 }
 
 pub struct SessionStore {
@@ -68,52 +84,61 @@ pub struct SessionStore {
 }
 
 impl SessionStore {
-    pub fn open(auth_dir: &Path, ttl: Duration) -> Self {
+    pub fn open(auth_dir: &Path, ttl: Duration) -> io::Result<Self> {
         let path = auth_dir.join("sessions.json");
-        let sessions: HashMap<String, SessionRecord> = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Vec<SessionRecord>>(&bytes).ok())
-            .map(|list| list.into_iter().map(|s| (s.token.clone(), s)).collect())
-            .unwrap_or_default();
+        let records: Vec<StoredSession> = match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => return Err(error),
+        };
+        let original_count = records.len();
+        let cutoff = now_secs().saturating_sub(ttl.as_secs());
+        let sessions: HashMap<_, _> = records
+            .into_iter()
+            .filter_map(|entry| match entry {
+                StoredSession::Hashed(record) if record.last_seen >= cutoff => {
+                    Some((record.token_hash.clone(), record))
+                }
+                _ => None,
+            })
+            .collect();
         let store = Self {
             sessions: Mutex::new(sessions),
             path,
             ttl,
         };
-        store.sweep();
-        store
+        let sessions = store.sessions.lock();
+        if sessions.len() != original_count {
+            store.persist(&sessions)?;
+        }
+        drop(sessions);
+        Ok(store)
     }
 
-    fn persist(&self, sessions: &HashMap<String, SessionRecord>) {
+    fn persist(&self, sessions: &HashMap<String, SessionRecord>) -> io::Result<()> {
         let list: Vec<&SessionRecord> = sessions.values().collect();
-        if let Some(parent) = self.path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        match serde_json::to_vec_pretty(&list) {
-            Ok(json) => {
-                if let Err(error) = std::fs::write(&self.path, json) {
-                    tracing::warn!(%error, path = %self.path.display(), "could not persist sessions");
-                }
-            }
-            Err(error) => tracing::warn!(%error, "could not serialise sessions"),
+        let parent = self.path.parent().unwrap_or_else(|| Path::new("."));
+        std::fs::create_dir_all(parent)?;
+        let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+        serde_json::to_writer_pretty(&mut temp, &list)?;
+        temp.flush()?;
+        temp.as_file().sync_all()?;
+        temp.persist(&self.path)?;
+        Ok(())
+    }
+
+    fn persist_idle_changes(&self, sessions: &HashMap<String, SessionRecord>) {
+        if let Err(error) = self.persist(sessions) {
+            tracing::warn!(%error, path = %self.path.display(), "could not persist session expiry state");
         }
     }
 
-    /// Drops sessions idle for longer than the TTL.
-    pub fn sweep(&self) {
-        let mut sessions = self.sessions.lock();
-        let cutoff = now_secs().saturating_sub(self.ttl.as_secs());
-        let before = sessions.len();
-        sessions.retain(|_, s| s.last_seen >= cutoff);
-        if sessions.len() != before {
-            self.persist(&sessions);
-        }
-    }
-
-    pub fn create(&self, user: SessionUser) -> SessionRecord {
+    pub fn create(&self, user: SessionUser) -> io::Result<String> {
         let now = now_secs();
+        let token = new_token();
+        let hash = token_hash(&token);
         let record = SessionRecord {
-            token: new_token(),
+            token_hash: hash.clone(),
             account_id: user.account_id,
             email: user.email,
             display_name: user.display_name,
@@ -121,19 +146,23 @@ impl SessionStore {
             last_seen: now,
         };
         let mut sessions = self.sessions.lock();
-        sessions.insert(record.token.clone(), record.clone());
-        self.persist(&sessions);
-        record
+        sessions.insert(hash.clone(), record);
+        if let Err(error) = self.persist(&sessions) {
+            sessions.remove(&hash);
+            return Err(error);
+        }
+        Ok(token)
     }
 
     /// The session behind a token, if it exists and has not idled out.
     pub fn resolve(&self, token: &str) -> Option<SessionRecord> {
         let mut sessions = self.sessions.lock();
         let cutoff = now_secs().saturating_sub(self.ttl.as_secs());
-        let record = sessions.get_mut(token)?;
+        let hash = token_hash(token);
+        let record = sessions.get_mut(&hash)?;
         if record.last_seen < cutoff {
-            sessions.remove(token);
-            self.persist(&sessions);
+            sessions.remove(&hash);
+            self.persist_idle_changes(&sessions);
             return None;
         }
         // Touch at most once a minute, so a busy grid does not rewrite the
@@ -142,27 +171,33 @@ impl SessionStore {
         if now.saturating_sub(record.last_seen) > 60 {
             record.last_seen = now;
             let snapshot = record.clone();
-            self.persist(&sessions);
+            self.persist_idle_changes(&sessions);
             return Some(snapshot);
         }
         Some(record.clone())
     }
 
-    pub fn revoke(&self, token: &str) {
+    pub fn revoke(&self, hash: &str) -> io::Result<()> {
         let mut sessions = self.sessions.lock();
-        if sessions.remove(token).is_some() {
-            self.persist(&sessions);
+        if let Some(record) = sessions.remove(hash) {
+            if let Err(error) = self.persist(&sessions) {
+                sessions.insert(record.token_hash.clone(), record);
+                return Err(error);
+            }
         }
+        Ok(())
     }
 
     /// Every session of one account, for revoking a disabled user.
-    pub fn revoke_account(&self, account_id: &str) {
+    pub fn revoke_account(&self, account_id: &str) -> io::Result<()> {
         let mut sessions = self.sessions.lock();
-        let before = sessions.len();
-        sessions.retain(|_, s| s.account_id != account_id);
-        if sessions.len() != before {
-            self.persist(&sessions);
+        let mut retained = sessions.clone();
+        retained.retain(|_, s| s.account_id != account_id);
+        if retained.len() != sessions.len() {
+            self.persist(&retained)?;
+            *sessions = retained;
         }
+        Ok(())
     }
 
     pub fn count(&self) -> usize {
@@ -278,26 +313,80 @@ mod tests {
     #[test]
     fn sessions_round_trip_through_the_file() {
         let dir = tempfile::tempdir().unwrap();
-        let store = SessionStore::open(dir.path(), Duration::from_secs(3600));
-        let record = store.create(user("a@example.com"));
-        assert_eq!(record.token.len(), 64);
-        assert_eq!(store.resolve(&record.token).unwrap().email, "a@example.com");
+        let ttl = Duration::from_secs(3600);
+        let store = SessionStore::open(dir.path(), ttl).unwrap();
+        let token = store.create(user("a@example.com")).unwrap();
+        assert_eq!(token.len(), 64);
+        let contents = std::fs::read_to_string(dir.path().join("sessions.json")).unwrap();
+        let hash = token_hash(&token);
+        assert!(!contents.contains(&token));
+        assert!(contents.contains(&hash));
+        drop(store);
 
-        let reopened = SessionStore::open(dir.path(), Duration::from_secs(3600));
-        assert_eq!(reopened.count(), 1, "a restart keeps people signed in");
-        reopened.revoke(&record.token);
-        assert!(reopened.resolve(&record.token).is_none());
-        assert_eq!(SessionStore::open(dir.path(), Duration::from_secs(3600)).count(), 0);
+        let reopened = SessionStore::open(dir.path(), ttl).unwrap();
+        assert_eq!(reopened.resolve(&token).unwrap().email, "a@example.com");
+        assert!(reopened.resolve(&hash).is_none());
+        reopened.revoke(&hash).unwrap();
+        assert!(reopened.resolve(&token).is_none());
+        drop(reopened);
+        assert!(SessionStore::open(dir.path(), ttl).unwrap().resolve(&token).is_none());
+    }
+
+    #[test]
+    fn opening_the_store_discards_legacy_plaintext_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let ttl = Duration::from_secs(3600);
+        let store = SessionStore::open(dir.path(), ttl).unwrap();
+        let active = store.create(user("active@example.com")).unwrap();
+        drop(store);
+
+        let path = dir.path().join("sessions.json");
+        let mut entries: Vec<serde_json::Value> = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        entries.push(serde_json::json!({
+            "token": "legacy-bearer",
+            "accountId": "legacy",
+            "email": "legacy@example.com",
+            "displayName": "Legacy account",
+            "createdAt": now_secs(),
+            "lastSeen": now_secs(),
+        }));
+        std::fs::write(&path, serde_json::to_vec(&entries).unwrap()).unwrap();
+
+        let reopened = SessionStore::open(dir.path(), ttl).unwrap();
+        assert!(reopened.resolve("legacy-bearer").is_none());
+        assert!(reopened.resolve(&active).is_some());
+        assert!(!std::fs::read_to_string(path).unwrap().contains("legacy-bearer"));
+    }
+
+    #[test]
+    fn a_failed_session_write_does_not_report_success() {
+        let dir = tempfile::tempdir().unwrap();
+        let ttl = Duration::from_secs(3600);
+        let store = SessionStore::open(dir.path(), ttl).unwrap();
+        let token = store.create(user("active@example.com")).unwrap();
+        let path = dir.path().join("sessions.json");
+        let backup = dir.path().join("saved-sessions.json");
+        std::fs::rename(&path, &backup).unwrap();
+        std::fs::create_dir(&path).unwrap();
+
+        assert!(store.create(user("second@example.com")).is_err());
+        assert!(store.revoke(&token_hash(&token)).is_err());
+        assert_eq!(store.count(), 1);
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::rename(&backup, &path).unwrap();
+        assert!(store.resolve(&token).is_some());
+        store.revoke(&token_hash(&token)).unwrap();
+        assert!(SessionStore::open(dir.path(), ttl).unwrap().resolve(&token).is_none());
     }
 
     #[test]
     fn an_idle_session_expires() {
         let dir = tempfile::tempdir().unwrap();
-        let store = SessionStore::open(dir.path(), Duration::from_secs(0));
-        let record = store.create(user("a@example.com"));
+        let store = SessionStore::open(dir.path(), Duration::from_secs(0)).unwrap();
+        let token = store.create(user("a@example.com")).unwrap();
         // TTL zero: anything older than "now" is gone on the next look.
         std::thread::sleep(Duration::from_millis(1100));
-        assert!(store.resolve(&record.token).is_none());
+        assert!(store.resolve(&token).is_none());
     }
 
     #[test]
