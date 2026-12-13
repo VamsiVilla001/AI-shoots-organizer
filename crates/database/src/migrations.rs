@@ -63,6 +63,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "ingest_batches",
         sql: include_str!("sql/008_ingest_batches.sql"),
     },
+    Migration {
+        version: 9,
+        name: "project_shoots",
+        sql: include_str!("sql/009_project_shoots.sql"),
+    },
 ];
 
 /// The schema version this build expects.

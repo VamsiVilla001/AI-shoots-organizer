@@ -13,7 +13,7 @@ export function createProjectDraft(name: string, kind: string, visibility: Proje
   const stamp = new Date().toISOString()
   return {
     id, name, kind, ownerAccountId: '', ownerEmail: '', organisation: null, visibility, status: 'active', coverMediaId: null,
-    accessRole: 'owner', collections: [], members: [], mediaCount: 0,
+    accessRole: 'owner', collections: [], members: [], shootIds: [], mediaCount: 0,
     createdAt: stamp, updatedAt: stamp,
   }
 }
@@ -96,7 +96,7 @@ async function loadProjects(accountId: string): Promise<Project[]> {
     const stamp = new Date().toISOString()
     await api.saveProject({
       id: legacy.id, name: legacy.name, kind: legacy.kind, ownerAccountId: '', ownerEmail: '', organisation: null,
-      visibility: 'private', status: 'active', coverMediaId: null, accessRole: 'owner', members: [], mediaCount: 0,
+      visibility: 'private', status: 'active', coverMediaId: null, accessRole: 'owner', members: [], shootIds: [], mediaCount: 0,
       collections: legacy.collections.map((collection, index) => ({
         id: collection.id, projectId: legacy.id, name: collection.name, parentId: collection.parentId ?? null,
         notes: null, sortOrder: index, sources: collection.sources, createdAt: stamp, updatedAt: stamp,

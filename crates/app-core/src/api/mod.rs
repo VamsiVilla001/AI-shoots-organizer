@@ -232,6 +232,7 @@ macro_rules! command_registry {
             list_projects() -> Vec<Project> = $crate::api::commands::list_projects;
             save_project(project: Project) -> Project = $crate::api::commands::save_project;
             delete_project(project_id: String) -> () = $crate::api::commands::delete_project;
+            set_shoot_project(shoot_id: i64, project_id: Option<String>) -> () = $crate::api::commands::set_shoot_project;
             replace_project_members(project_id: String, members: Vec<ProjectMember>) -> Project = $crate::api::commands::replace_project_members;
             // --- accounts and catalogues ---------------------------------
             catalogue_session_status() -> SessionStatus = $crate::api::catalogue::catalogue_session_status;

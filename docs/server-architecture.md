@@ -239,6 +239,48 @@ every such save, refused or not, the screens read their lists again.
   overlap (task 06), and a stale face id from before the replacement shows up
   as a 412.
 
+### Which project a shoot belongs to
+
+A shoot belongs to at most one project. Before migration 9 a shoot counted as
+part of a project only when one of its groups sat in one of the project's
+collections, so footage with no groups yet belonged to nothing and a second
+editor could not tell which project it was added for. `project_shoots` records
+the membership directly; its primary key on `shoot_id` is what allows one
+project per shoot.
+
+- `Project.shootIds` lists a project's shoots. It is read-only: saving a
+  project ignores it, as it does `members`. `set_shoot_project(shootId,
+  projectId)` changes it, and `projectId: null` takes the shoot out.
+- Putting a shoot in a project needs the editor role there. Moving or freeing
+  one that already has a project needs the editor role on that project as well,
+  so nobody can pull a shoot out of a project they cannot change. The shoot row
+  is locked first, so two people moving the same shoot are taken one after the
+  other.
+- Deleting a project frees its shoots; deleting a shoot index drops its row.
+  Nothing on disk is touched either way.
+- Membership organises shoots; it does not hide them. Every signed-in person
+  still lists every shoot, and a collection may still cite a group from a shoot
+  that belongs to another project. Neither is changed here.
+- The migration gives existing projects the shoots their collections already
+  cite. Where collections of two projects cite one shoot the earliest citation
+  wins, ties by project id.
+- **Migration numbering.** This is version 9 because version 8 belongs to the
+  card-import batches change. The runner applies only versions above the
+  highest installed, so a database that ran 9 before 8 existed would skip 8
+  for good. Land 8 first, or renumber before either ships.
+
+**Old device-local projects.** The browser-storage import in
+`projectWorkspace/model.ts` is not safe against a shared server. It saves each
+collection's `{shootId, groupId}` as the editor's own PC stored them, which are
+ids from that PC's SQLite file, not from PostgreSQL. `projects::save` adds a
+source only when a group with that id and that shoot id exists, so on the
+server the memberships are silently dropped, or, where the ids happen to exist,
+attached to someone else's shoot; the browser copy is then deleted. Nothing
+here builds an importer, because the editors' inventory of device-local
+projects (task 02) has not been collected. If the inventory shows projects in
+use, the import needs a mapping from the local shoot (its `stable_id`) to the
+shared one, and must keep the browser copy until every source has landed.
+
 ### Verified
 
 Driven with `curl` against a running server, a temporary data directory and

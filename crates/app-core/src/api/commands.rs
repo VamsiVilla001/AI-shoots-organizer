@@ -449,6 +449,22 @@ pub fn save_project(ctx: &Ctx, project: Project) -> Result<Project> {
         .ok_or_else(|| err("the project could not be loaded after saving"))
 }
 
+/// Puts a shoot into a project, moves it, or (with no project) takes it out.
+pub fn set_shoot_project(ctx: &Ctx, shoot_id: i64, project_id: Option<String>) -> Result<()> {
+    let (account_id, email, organisation) = crate::api::catalogue::current_project_identity(ctx)?;
+    ctx.state.db.transaction(|conn| {
+        projects::set_shoot_project(
+            conn,
+            shoot_id,
+            project_id.as_deref(),
+            &account_id,
+            &email,
+            organisation.as_deref(),
+        )
+    })?;
+    Ok(())
+}
+
 pub fn delete_project(ctx: &Ctx, project_id: String) -> Result<()> {
     let (account_id, _, _) = crate::api::catalogue::current_project_identity(ctx)?;
     let mut conn = ctx.state.db.conn()?;

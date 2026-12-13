@@ -1519,3 +1519,65 @@ async fn a_stale_player_group_or_rating_is_refused_just_like_a_stale_face() {
     let (_, media) = call(&h, "get_media", serde_json::json!({ "mediaId": file }), &b).await;
     assert_eq!(media["rating"], 3, "A's rating survived");
 }
+
+// --- task 08: which project a shoot belongs to is shared ---------------------
+
+fn bgms_project() -> serde_json::Value {
+    serde_json::json!({
+        "id": "bgms-2026", "name": "BGMS 2026", "kind": "Esports tournament",
+        "ownerAccountId": "", "ownerEmail": "", "organisation": null,
+        "visibility": "private", "status": "active", "coverMediaId": null, "accessRole": "owner",
+        "collections": [], "members": [], "mediaCount": 0, "createdAt": "", "updatedAt": ""
+    })
+}
+
+async fn shoot_ids_in(h: &Harness, token: &str, project: &str) -> Option<Vec<i64>> {
+    let (status, projects) = call(h, "list_projects", serde_json::json!({}), token).await;
+    assert_eq!(status, StatusCode::OK, "{projects}");
+    projects.as_array().unwrap().iter().find(|p| p["id"] == project).map(|p| {
+        p["shootIds"].as_array().unwrap().iter().map(|id| id.as_i64().unwrap()).collect()
+    })
+}
+
+#[tokio::test]
+async fn a_shoot_put_in_a_project_by_one_editor_is_seen_by_another_client_and_guarded_from_strangers() {
+    let h = harness();
+    for (email, password) in [
+        ("editor-a@example.com", "correct horse battery"),
+        ("editor-b@example.com", "another password"),
+        ("stranger@example.com", "yet another one"),
+    ] {
+        add_user(&h, email, password, skwad_app_core::api::UserRole::Member);
+    }
+    let a = token_for(&h, "editor-a@example.com", "correct horse battery").await;
+    let b = token_for(&h, "editor-b@example.com", "another password").await;
+    let stranger = token_for(&h, "stranger@example.com", "yet another one").await;
+    let (shoot, _, _, _) = seed_one_face(&h);
+
+    let (status, saved) = call(&h, "save_project", serde_json::json!({ "project": bgms_project() }), &a).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["shootIds"], serde_json::json!([]));
+    let invite = serde_json::json!([{ "email": "editor-b@example.com", "displayName": null, "role": "editor", "invitationState": "invited" }]);
+    let (status, shared) = call(&h, "replace_project_members", serde_json::json!({ "projectId": "bgms-2026", "members": invite }), &a).await;
+    assert_eq!(status, StatusCode::OK, "{shared}");
+
+    let (status, body) = call(&h, "set_shoot_project", serde_json::json!({ "shootId": shoot, "projectId": "bgms-2026" }), &a).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // Editor A on a second PC, and editor B on theirs, both see it.
+    let a_again = token_for(&h, "editor-a@example.com", "correct horse battery").await;
+    assert_eq!(shoot_ids_in(&h, &a_again, "bgms-2026").await, Some(vec![shoot]));
+    assert_eq!(shoot_ids_in(&h, &b, "bgms-2026").await, Some(vec![shoot]));
+
+    // Someone outside the project can neither see it nor take the shoot.
+    assert_eq!(shoot_ids_in(&h, &stranger, "bgms-2026").await, None);
+    let (status, refused) = call(&h, "set_shoot_project", serde_json::json!({ "shootId": shoot, "projectId": null }), &stranger).await;
+    assert_ne!(status, StatusCode::OK, "{refused}");
+    assert!(refused.to_string().contains("belongs to a project you cannot change"), "{refused}");
+    assert_eq!(shoot_ids_in(&h, &a, "bgms-2026").await, Some(vec![shoot]));
+
+    // An invited editor may free it, and A sees that straight away.
+    let (status, body) = call(&h, "set_shoot_project", serde_json::json!({ "shootId": shoot, "projectId": null }), &b).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(shoot_ids_in(&h, &a, "bgms-2026").await, Some(vec![]));
+}

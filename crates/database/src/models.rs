@@ -603,6 +603,10 @@ pub struct Project {
     pub access_role: String,
     pub collections: Vec<ProjectCollection>,
     pub members: Vec<ProjectMember>,
+    /// The shoots that belong to this project. Read-only here: saving a
+    /// project ignores it, as it does `members`; `set_shoot_project` changes it.
+    #[serde(default)]
+    pub shoot_ids: Vec<i64>,
     pub media_count: i64,
     pub created_at: String,
     pub updated_at: String,

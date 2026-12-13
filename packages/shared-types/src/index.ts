@@ -595,6 +595,8 @@ export interface Project {
   accessRole: ProjectRole
   collections: ProjectCollection[]
   members: ProjectMember[]
+  /** Shoots that belong to this project. Read-only: `set_shoot_project` changes it, saving the project does not. */
+  shootIds: number[]
   mediaCount: number
   createdAt: string
   updatedAt: string

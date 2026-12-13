@@ -235,6 +235,7 @@ pub fn run() {
             commands::save_project,
             commands::delete_project,
             commands::replace_project_members,
+            commands::set_shoot_project,
             commands::catalogue_session_status,
             commands::sign_in_skwad,
             commands::change_initial_password,
