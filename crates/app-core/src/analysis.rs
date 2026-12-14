@@ -502,6 +502,50 @@ mod tests {
         assert_eq!(timeline[0].person_id, Some(alice.id));
     }
 
+    #[test]
+    fn video_rollback_and_retry_preserve_review_work() {
+        use skwad_database::repo::{groups, people};
+        let db = Database::open_test().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let cache = VideoFrameCache::new(dir.path());
+        let item = video_row(&db);
+        let output = |x, byte| AnalysisOutput {
+            faces: vec![face_at(x, 0.1, Some(2.0))],
+            sample_times: vec![2.0],
+            review_frames: vec![ReviewFrame { timestamp: 2.0, jpeg: vec![0xff, 0xd8, byte] }],
+            frames_analysed: 1,
+            ..Default::default()
+        };
+        apply_analysis(&db, &cache, &item, output(0.1, 1)).unwrap();
+        let mut conn = db.conn().unwrap();
+        let alice = people::get_or_create(&mut conn, "Alice", None).unwrap();
+        let old = faces::for_media(&mut conn, item.id).unwrap()[0].id;
+        faces::assign(&mut conn, old, alice.id, None).unwrap();
+        let group = groups::get_or_create(&mut conn, item.shoot_id, "Manual", None).unwrap();
+        groups::add_media(&mut conn, group.id, &[item.id]).unwrap();
+        drop(conn);
+
+        let verify = |byte| {
+            let mut conn = db.conn().unwrap();
+            let found = faces::for_media(&mut conn, item.id).unwrap();
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].person_id, Some(alice.id));
+            assert_eq!(found[0].assignment, "confirmed");
+            assert_eq!(groups::media_ids(&mut conn, group.id, None).unwrap(), vec![item.id]);
+            assert_eq!(video_repo::sample_times(&mut conn, item.id).unwrap(), vec![2.0]);
+            assert_eq!(cache.read("clipkey", 2.0).unwrap(), Some(vec![0xff, 0xd8, byte]));
+            found[0].id
+        };
+        let failed = db.transaction(|tx| {
+            write_analysis(tx, &item, &output(0.12, 2))?;
+            Err::<(), _>(DbError::other("injected before commit"))
+        });
+        assert!(failed.unwrap_err().to_string().contains("injected before commit"));
+        assert_eq!(verify(1), old);
+        apply_analysis(&db, &cache, &item, output(0.12, 2)).unwrap();
+        assert_ne!(verify(2), old);
+    }
+
     /// Task 06: every database write of a re-analysis happens in the caller's
     /// transaction, so a failure part way through leaves the earlier analysis
     /// exactly as it was.

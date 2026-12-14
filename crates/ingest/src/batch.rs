@@ -189,7 +189,7 @@ impl Default for RunOptions<'_> {
 /// How hard [`Batch::release_card`] looks at the copies on disk before it lets the card go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReleaseVerify {
-    /// Every file is there, a regular file, and the recorded size. Fast.
+    /// Size-only preflight. Even a clean preflight leaves the card unreleased.
     Quick,
     /// Every file is read again and its BLAKE3 compared. Slow on a full card.
     Full,
@@ -608,10 +608,9 @@ impl Batch {
     /// same hash, both folders still hold the files, and both manifests list exactly what was
     /// verified.
     pub fn release_card(&mut self, verify: ReleaseVerify) -> Result<()> {
-        if self.state >= BatchState::CardReleased {
-            return Ok(());
-        }
-        if self.state != BatchState::Copy2Verified {
+        // A previous release is historical. Recheck both folders before
+        // presenting a new assurance, even when resuming an old journal.
+        if self.state < BatchState::Copy2Verified {
             return Err(IngestError::ReleaseRefused(format!(
                 "both copies must be verified first (the batch is {})",
                 self.state
@@ -671,6 +670,14 @@ impl Batch {
             }
         }
 
+        if verify == ReleaseVerify::Quick {
+            return Err(IngestError::ReleaseRefused(
+                "size checks alone cannot release a card. Resume with --verify full".into(),
+            ));
+        }
+        if self.state >= BatchState::CardReleased {
+            return Ok(());
+        }
         self.record_state(BatchState::CardReleased)
     }
 
@@ -944,9 +951,12 @@ mod tests {
 
         let (result, _) = run_collecting(&mut batch);
         result.unwrap();
-        batch.release_card(ReleaseVerify::Quick).unwrap();
+        batch.release_card(ReleaseVerify::Full).unwrap();
         assert_eq!(batch.state(), BatchState::CardReleased);
-        batch.release_card(ReleaseVerify::Quick).unwrap(); // releasing again is harmless
+        batch.release_card(ReleaseVerify::Full).unwrap(); // releasing again is harmless
+        let file = batch.copy_dirs[1].join(&batch.plan[0].name);
+        fs::remove_file(file).unwrap();
+        assert!(batch.release_card(ReleaseVerify::Full).is_err());
     }
 
     #[test]
@@ -1074,7 +1084,7 @@ mod tests {
             events.iter().all(|e| !matches!(e, Progress::FileCopied { .. })),
             "nothing needed copying again"
         );
-        reopened.release_card(ReleaseVerify::Quick).unwrap();
+        reopened.release_card(ReleaseVerify::Full).unwrap();
 
         // Guard 2, the journal: the state says both copies are done but a file has no record at copy 2.
         let fixture = Fixture::new(&photos());
@@ -1185,7 +1195,7 @@ mod tests {
 
         let mut resumed = Batch::open(fixture.spec(Some(&id))).unwrap();
         assert_eq!(run_collecting(&mut resumed).0.unwrap(), BatchState::Copy2Verified);
-        resumed.release_card(ReleaseVerify::Quick).unwrap();
+        resumed.release_card(ReleaseVerify::Full).unwrap();
     }
 
     #[test]
@@ -1267,7 +1277,7 @@ mod tests {
             batch.advance(BatchState::CardReleased).is_err(),
             "release has its own gate"
         );
-        batch.release_card(ReleaseVerify::Quick).unwrap();
+        batch.release_card(ReleaseVerify::Full).unwrap();
 
         assert!(batch.advance(BatchState::AtOffice).is_err(), "no skipping");
         batch.advance(BatchState::Queued).unwrap();

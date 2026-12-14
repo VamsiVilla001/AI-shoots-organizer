@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Project, ProjectCollection, ProjectMember, ProjectVisibility } from '@skwad/shared-types'
 import * as api from '../api'
+import { activeKind } from '../transport'
 
 export type { Project, ProjectCollection, ProjectMember, ProjectVisibility }
 export type CollectionSource = ProjectCollection['sources'][number]
@@ -20,7 +21,7 @@ export function createProjectDraft(name: string, kind: string, visibility: Proje
 
 interface ProjectState { projects: Project[]; error: string | null; loading: boolean; saving: boolean }
 
-/** Loads projects from SQLite and imports the old localStorage payload once. */
+/** Legacy browser IDs are meaningful only in the original local library. */
 export function useProjects(accountId: string) {
   const [state, setState] = useState<ProjectState>({ projects: [], error: null, loading: true, saving: false })
   const queue = useRef(Promise.resolve())
@@ -83,7 +84,7 @@ export function useProjects(accountId: string) {
 
 async function loadProjects(accountId: string): Promise<Project[]> {
   let projects = await api.listProjects()
-  if (projects.length > 0) return projects
+  if (projects.length > 0 || activeKind() !== 'tauri') return projects
   const migrationKey = `skwad.project-workspace.v1.${encodeURIComponent(accountId)}`
   let raw: string | null = null
   try { raw = localStorage.getItem(migrationKey) } catch { return projects }

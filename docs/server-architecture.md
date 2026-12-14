@@ -178,25 +178,19 @@ on Unix catches it for the destination and every ancestor of it. Windows has no
 stable file index, so the path check stands alone there, as it always has on the
 desktop.
 
-On top of that the server confines destinations to `SKWAD_SERVER_OUTPUT_ROOTS`
-(falling back to the media roots), in `confine.rs`, for `preview_export`,
-`start_export` and `publish_skwad` (a blank destination there still means the
-library's own outbox). A destination may not exist yet: the nearest folder that
-does is canonicalised and must lie inside a root, and what is still to be created
-may not contain `..`. With neither configured — a loopback server behind the
-desktop app, where a native picker chose the folder — any path is allowed and the
-engine's own guard is the only check, which is exactly the desktop's position. A
-server that listens on the network with neither configured refuses every
-destination.
+The server requires explicit `SKWAD_SERVER_OUTPUT_ROOTS` for the destination
+picker, export previews, exports and client-selected catalogue destinations.
+Output roots must be separate from media roots even on loopback. The built-in
+catalogue outbox remains available. On Windows the export engine holds
+directory handles during writes and stages files before publishing them.
 
 ### Auth
 
-One shared bearer token over every `/api/*` and `/media/*` route, compared in
-constant time, taken from `SKWAD_TOKEN` or generated into `<data>/token` (`0600`
-on Unix; Windows has no mode bits, so the directory is the thing to lock down).
-`POST /api/auth/session` trades the token for an `HttpOnly`, `SameSite=Strict`
-cookie, because `<img>` and `<video>` cannot send headers and media has to load
-without signing every URL.
+Each user signs in with an individual account. The server issues a bearer
+token and a session cookie. Only BLAKE3 token hashes and session metadata
+are persisted in the server session file. Restart preserves current sessions.
+Logout removes the session durably. The upgrade expires legacy plaintext
+sessions and requires those users to sign in again.
 
 ### Concurrent edits to confirmed work
 
@@ -264,22 +258,31 @@ project per shoot.
 - The migration gives existing projects the shoots their collections already
   cite. Where collections of two projects cite one shoot the earliest citation
   wins, ties by project id.
-- **Migration numbering.** This is version 9 because version 8 belongs to the
-  card-import batches change. The runner applies only versions above the
-  highest installed, so a database that ran 9 before 8 existed would skip 8
-  for good. Land 8 first, or renumber before either ships.
+- Migration 8 adds the unique card batch ID. Migration 9 adds project
+  membership. The runner checks the ledger for each version, so it can
+  apply a missing 8 on development databases that already recorded 9.
 
-**Old device-local projects.** The browser-storage import in
-`projectWorkspace/model.ts` is not safe against a shared server. It saves each
-collection's `{shootId, groupId}` as the editor's own PC stored them, which are
-ids from that PC's SQLite file, not from PostgreSQL. `projects::save` adds a
-source only when a group with that id and that shoot id exists, so on the
-server the memberships are silently dropped, or, where the ids happen to exist,
-attached to someone else's shoot; the browser copy is then deleted. Nothing
-here builds an importer, because the editors' inventory of device-local
-projects (task 02) has not been collected. If the inventory shows projects in
-use, the import needs a mapping from the local shoot (its `stable_id`) to the
-shared one, and must keep the browser copy until every source has landed.
+**Old device-local projects.** Shared clients leave browser projects intact
+because device-local numeric IDs can refer to unrelated server records.
+Before importing any existing editor data, map the original shoots and
+groups to the shared library, verify the result and repeat the import to
+check for duplicates. Only local mode retains the old automatic import.
+
+### Desktop card import
+
+The desktop copies the card to two folders and keeps the batch ID and
+destination paths in a local resume record. Verified files are tracked in
+the ingest journal. Only full readback and the storage check permit release.
+After release the desktop submits the batch ID and the first copy folder
+to `create_shoot`. The server creates the shoot and scan job in a single
+transaction. If the reply is lost, retrying returns the same shoot. The
+desktop clears the pending registration after the server replies.
+
+The desktop handles copying under the editor's OS identity. The first
+folder must be accessible to both the desktop and server. Configure an
+ingest landing folder and a second destination on independent storage.
+Changing either path clears the approval checkbox. Confirm actual NAS
+backing and permissions before accepting any pair the OS cannot identify.
 
 ### Verified
 

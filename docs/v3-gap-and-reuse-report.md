@@ -188,10 +188,9 @@ the journal lives in the copy 2 folder; a promoted file lands at
 duplicates are detected by content hash within one event and one shooter only, because the handoff
 says identical bytes do not always mean the same editorial asset; a card with no files is not
 released; operating-system folders on a card (`System Volume Information` and similar) are skipped,
-and so are links. The command line releases a card after reading both copies again (`--verify
-full`) by default, and checks only presence and size with `--verify quick`: formatting the card is
-the one step that cannot be undone, and the read-back at copy time can be served from the cache.
-Full costs one more read of each copy. Say if quick should be the default.
+and so are links. Card release requires full readback of both copies and the independent
+storage check. Running `--verify quick` checks file presence and size only.
+It withholds release until the operator resumes with `--verify full`.
 
 **Known limits.**
 - The read-back after a write goes through the operating system's cache. It proves the write path,

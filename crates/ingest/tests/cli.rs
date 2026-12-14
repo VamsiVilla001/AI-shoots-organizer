@@ -231,15 +231,12 @@ fn no_release_leaves_the_card_unreleased_and_the_batch_unfinished() {
 }
 
 #[test]
-fn quick_verification_is_something_you_ask_for() {
+fn quick_verification_never_releases_a_card() {
     let d = dirs();
     let ran = run(&copy_args(&d, &["--verify", "quick"]));
-    assert_eq!(ran.code, 0);
-    assert!(
-        ran.out.contains("SAFE TO FORMAT THE CARD") && ran.out.contains("recorded size"),
-        "{}",
-        ran.out
-    );
+    assert_eq!(ran.code, 1);
+    assert!(ran.out.contains("DO NOT FORMAT") && ran.out.contains("--verify full"), "{}", ran.out);
+    assert!(!ran.out.contains("SAFE TO FORMAT"));
 }
 
 #[test]

@@ -102,9 +102,18 @@ fn ensure_ledger(conn: &mut dyn Db) -> Result<()> {
 /// last version that fully applied rather than half-way through one.
 pub fn run(conn: &mut dyn Db) -> Result<()> {
     ensure_ledger(conn)?;
-    let installed = current_version(conn)?;
-
-    for migration in MIGRATIONS.iter().filter(|m| m.version > installed) {
+    // Some development databases installed project membership (9) before
+    // card import (8). The highest version alone cannot identify missing rows.
+    for migration in MIGRATIONS {
+        if conn
+            .row_opt(
+                "SELECT 1 FROM schema_migrations WHERE version = $1",
+                crate::params![migration.version],
+            )?
+            .is_some()
+        {
+            continue;
+        }
         tracing::info!(version = migration.version, name = migration.name, "applying migration");
         conn.batch("BEGIN")?;
         let applied = (|| -> Result<()> {
@@ -142,6 +151,26 @@ mod tests {
         // Running again must be a no-op rather than an error.
         run(&mut conn).unwrap();
         assert_eq!(current_version(&mut conn).unwrap(), target_version());
+    }
+
+    #[test]
+    fn restores_missing_ingest_migration_after_project_membership() {
+        let db = Database::open_test().unwrap();
+        let mut conn = db.conn().unwrap();
+        conn.batch("ALTER TABLE shoots DROP COLUMN ingest_batch_id; DELETE FROM schema_migrations WHERE version = 8")
+            .unwrap();
+        run(&mut conn).unwrap();
+        run(&mut conn).unwrap();
+        conn.batch("SELECT ingest_batch_id FROM shoots LIMIT 0; SELECT shoot_id FROM project_shoots LIMIT 0")
+            .unwrap();
+        let count: i64 = conn
+            .row_one(
+                "SELECT COUNT(*) FROM schema_migrations WHERE version IN (8, 9)",
+                params![],
+            )
+            .unwrap()
+            .get(0);
+        assert_eq!(count, 2);
     }
 
     #[test]

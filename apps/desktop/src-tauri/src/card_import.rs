@@ -109,6 +109,7 @@ struct Inner {
 
 /// The one import this machine may run at a time.
 pub struct CardImports {
+    operations: Mutex<()>,
     record_file: PathBuf,
     probe: Probe,
     inner: Arc<Mutex<Inner>>,
@@ -165,6 +166,7 @@ fn read_record(file: &Path) -> Option<Record> {
 impl CardImports {
     pub fn new(data_dir: &Path, probe: Probe) -> Self {
         Self {
+            operations: Mutex::new(()),
             record_file: data_dir.join(RECORD_FILE),
             probe,
             inner: Arc::new(Mutex::new(Inner {
@@ -205,6 +207,7 @@ impl CardImports {
     }
 
     pub fn start(&self, request: StartRequest) -> std::result::Result<Status, String> {
+        let _operation = self.operations.lock();
         self.refuse_if_busy()?;
         match read_record(&self.record_file).map(|record| record.stage) {
             Some(Stage::Copying) => {
@@ -256,6 +259,7 @@ impl CardImports {
 
     /// Carries on the import the record describes, from what its journal says is verified.
     pub fn resume(&self) -> std::result::Result<Status, String> {
+        let _operation = self.operations.lock();
         self.refuse_if_busy()?;
         let record = read_record(&self.record_file).ok_or("there is no import to resume")?;
         if record.stage == Stage::Released {
@@ -274,6 +278,7 @@ impl CardImports {
 
     /// Forgets the import: after the shoot was made, or to give up on one that is not released.
     pub fn clear(&self) -> std::result::Result<(), String> {
+        let _operation = self.operations.lock();
         self.refuse_if_busy()?;
         match fs::remove_file(&self.record_file) {
             Ok(()) => {}

@@ -49,7 +49,7 @@ copy      Copies the card to the child NAS (copy 1) and to the laptop (copy 2), 
           then releases the card. Only when it prints SAFE TO FORMAT THE CARD may the card be
           formatted. After an interruption run the same command with --resume <batch id>.
           --verify full (the default) reads both copies again before releasing the card.
-          --verify quick only checks that every file is present at its recorded size.
+          --verify quick checks sizes only and always withholds release. Resume with --verify full.
           The card is released only when the two copies are on separate storage. Two folders
           on one disk or one share never count. Where the tool cannot tell, as with a network
           share, --storage-approved says the office operator has traced the two folders to
@@ -305,11 +305,7 @@ fn copy(args: &[String], out: &mut dyn Write, err: &mut dyn Write, storage: Prob
 
     match batch.release_card(verify) {
         Ok(()) => {
-            let how = match verify {
-                ReleaseVerify::Full => "every file in both copies was read again and matched",
-                ReleaseVerify::Quick => "every file is present in both copies at its recorded size",
-            };
-            writeln!(out, "SAFE TO FORMAT THE CARD. Both copies are verified ({how}).")?;
+            writeln!(out, "SAFE TO FORMAT THE CARD. Both copies are verified (every file in both copies was read again and matched).")?;
             writeln!(
                 out,
                 "Keep the child NAS and the laptop copy apart until the office has verified them."

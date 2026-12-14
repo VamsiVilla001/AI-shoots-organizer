@@ -181,11 +181,11 @@ export function SettingsScreen() {
           </div>
           <label className="field">
             <span>First copy folder</span>
-            <input value={draft.cardCopy1Root ?? ''} onChange={(e) => set('cardCopy1Root', e.target.value || null)} />
+            <input value={draft.cardCopy1Root ?? ''} onChange={(e) => setDraft({ ...draft, cardCopy1Root: e.target.value || null, cardStorageApproved: false })} />
           </label>
           <label className="field">
             <span>Second copy folder</span>
-            <input value={draft.cardCopy2Root ?? ''} onChange={(e) => set('cardCopy2Root', e.target.value || null)} />
+            <input value={draft.cardCopy2Root ?? ''} onChange={(e) => setDraft({ ...draft, cardCopy2Root: e.target.value || null, cardStorageApproved: false })} />
           </label>
           <label className="checkbox-row">
             <input
