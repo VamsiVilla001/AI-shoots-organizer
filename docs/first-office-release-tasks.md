@@ -64,7 +64,31 @@ The simulated card is in `fixtures\task-02-card\DCIM\100PILOT` and contains the 
 - All 73 focused server and export-engine tests passed. Export holds Windows directory handles that disallow rename or deletion during writes, checks for redirected components, and publishes staged files by replacing directory entries where overwrite is requested.
 - The local server and ingest both run as the development Windows user. Office rollout still needs the dedicated service identity, read-only NAS footage permissions for that identity, and the authorized ingest writer. Other server read paths still use their original path checks and require separate confinement verification.
 
-### Task 11 evidence — storage check before card release
+### Combined Windows development checks for tasks 06–08, 11–12 and 14
+
+**14 December 2026.** Release branch `codex/office-release`, integration through
+`67b8ca1`. Claude's pending card-import files were preserved on
+`codex/task12-snapshot` at `3ca593d`. The release keeps the tested task 04
+and 05 implementations. Tests used isolated PostgreSQL 16, loopback HTTPS
+and the development accounts on one PC. The installed app remains unchanged.
+
+The Windows development build passed `cargo build --workspace --locked` and
+`npm run web:build`. The final locked workspace suite passed 629 tests
+with zero failures and seven ignored. Two ignored FFmpeg tests passed
+separately for proxy generation and frame decoding. The remaining five
+cover two model checks, GStreamer, camera RAW and a documentation example.
+This run did not build an installer or qualify a production deployment.
+
+| Task | Windows evidence | Remaining work |
+|---|---|---|
+| 06 | A transaction failed after replacing video detections. A fresh connection saw the original face ID, sample time, confirmed person, manual group and cached frame. Retry produced one new confirmed face and the replacement frame. | Exercise a real clip through the desktop. Cache files still publish after commit. Test and address failure during publication before claiming atomic visibility across disk and database. |
+| 07 | Editor and admin read one rating revision over HTTPS. The first saved 3. The stale save of 5 returned 412. After reloading 3, the second session saved 5 and a fresh sign-in read 5. | Check the installed reload and retry experience on two devices. Older clients omitting revisions can bypass conflict detection. |
+| 08 | Both accounts saw the same project membership and a new sign-in retained it. The migration ledger contained 7, 8 and 9. A regression test removed version 8 and its column while retaining 9, then verified repair and a second clean run. | This PC had no legacy projects in the task 02 inventory. Check other devices before rollout. Shared mode leaves legacy browser data untouched. Mapping and deduplicating any existing local projects still needs an importer. |
+| 11 | Four simulated card files went to C: and D: in batch `01a2733e-cf10-7063-bb4b-b68127086679`. Full readback, both manifest checks, independent SHA-256 comparison and `b3sum 1.8.9 --check` against all three folders passed. Source hashes were unchanged. On batch `01a27342-e93f-7f82-9e64-0caa9a6075a7`, quick verification withheld release with exit 1. Full resume then passed, and independent BLAKE3 checks matched both copies and the source. | Repeat on actual office storage and macOS. Validate the authority and lifetime of storage approvals before relying on them for unknown backing. |
+| 12 | Desktop tests simulated interruption in the second copy, resumed the original batch after recreating the import service and preserved a conflicting file without releasing the card. The first copy registered over HTTPS. Repeating the batch ID returned the same shoot and PostgreSQL held exactly one scan. | Interrupt a packaged desktop during copy two and drop the real registration reply. Reopen the app and confirm one shoot, two complete copies and no source changes. |
+| 14 | The lease test reassigned a job, rejected the stale worker, accepted the current worker and ignored its duplicate result. | Qualify real worker reassignment and staged frame publication. The cache is written after the database commit. |
+
+### Task 11 earlier evidence — storage check before card release
 
 Branch `claude/server-office`, on top of `d648948`, 12 December 2026. **Code built and run on the development PC. The office pair, a real NAS share, a macOS client and `b3sum --check` are open.**
 
@@ -83,7 +107,7 @@ Branch `claude/server-office`, on top of `d648948`, 12 December 2026. **Code bui
 | `C:\…` and `D:\…`, one byte changed at the same length in copy 1 | Withheld, "no longer matches its hash". |
 | `C:\…` and `D:\…`, one file removed from copy 2 | Withheld, "is missing from copy 2". |
 
-- To close 11, repeat the table on the office pair from task 02 and on a real NAS share, including a drive letter mapped to it. Run it on a macOS client: the macOS and Linux check has not been compiled yet. Run `b3sum --check` against the fixture checkfile at both destinations; `b3sum` is not installed on the development PC.
+- To close 11, repeat the table on the office pair from task 02 and on a real NAS share, including a drive letter mapped to it. Run it on a macOS client: the macOS and Linux check has not been compiled yet. The later combined check above covers `b3sum --check` on the Windows fixture.
 - Limits. A RAID controller or a virtual machine can present one set of disks as two disk numbers, which the check accepts. One share under two server names is recognised by its volume serial, which a NAS may not report. The approval is a switch on the command line and is not recorded; task 12 should take it from the office configuration.
 
 ### Foundation and office service
