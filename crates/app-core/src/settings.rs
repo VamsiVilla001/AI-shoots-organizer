@@ -92,6 +92,18 @@ pub struct LibrarySettings {
 
     // --- Scanning ---------------------------------------------------------
     pub scan_recursive: bool,
+
+    // --- Card import ------------------------------------------------------
+    /// Where the first copy of a camera card goes: a folder inside a media
+    /// root, so the server can make the shoot from it.
+    pub card_copy1_root: Option<String>,
+    /// Where the second copy goes.
+    pub card_copy2_root: Option<String>,
+    /// The office operator has traced the two folders above to separate
+    /// storage. It counts for that pair only, and only where a desktop cannot
+    /// tell for itself; it is library-wide so that only an administrator can
+    /// give it.
+    pub card_storage_approved: bool,
 }
 
 impl Default for LibrarySettings {
@@ -119,6 +131,10 @@ impl Default for LibrarySettings {
             video_max_frames: 60,
 
             scan_recursive: true,
+
+            card_copy1_root: None,
+            card_copy2_root: None,
+            card_storage_approved: false,
         }
     }
 }
@@ -267,6 +283,11 @@ pub struct AppSettings {
     pub scan_recursive: bool,
     pub ffmpeg_directory: Option<String>,
 
+    // --- Card import (library) -------------------------------------------
+    pub card_copy1_root: Option<String>,
+    pub card_copy2_root: Option<String>,
+    pub card_storage_approved: bool,
+
     // --- Models (machine) ------------------------------------------------
     pub detector_model: Option<String>,
     pub embedder_model: Option<String>,
@@ -305,6 +326,9 @@ impl AppSettings {
             video_max_frames: library.video_max_frames,
             video_frame_prefetch: machine.video_frame_prefetch,
             scan_recursive: library.scan_recursive,
+            card_copy1_root: library.card_copy1_root,
+            card_copy2_root: library.card_copy2_root,
+            card_storage_approved: library.card_storage_approved,
             ffmpeg_directory: machine.ffmpeg_directory,
             detector_model: machine.detector_model,
             embedder_model: machine.embedder_model,
@@ -332,6 +356,9 @@ impl AppSettings {
             video_sample_interval: self.video_sample_interval,
             video_max_frames: self.video_max_frames,
             scan_recursive: self.scan_recursive,
+            card_copy1_root: self.card_copy1_root.clone(),
+            card_copy2_root: self.card_copy2_root.clone(),
+            card_storage_approved: self.card_storage_approved,
         }
     }
 
@@ -409,6 +436,12 @@ impl AppSettings {
         self.video_scene_threshold = self.video_scene_threshold.clamp(0.05, 0.95);
         self.video_sample_interval = self.video_sample_interval.clamp(0.0, 600.0);
         self.video_max_frames = self.video_max_frames.clamp(1, 1000);
+
+        // An approval with a folder missing would approve nothing a person can name.
+        let folder = |path: Option<String>| path.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
+        self.card_copy1_root = folder(self.card_copy1_root);
+        self.card_copy2_root = folder(self.card_copy2_root);
+        self.card_storage_approved &= self.card_copy1_root.is_some() && self.card_copy2_root.is_some();
 
         self
     }
@@ -535,6 +568,23 @@ mod tests {
         assert!(wild.inference_threads <= MAX_INFERENCE_THREADS);
         assert_eq!(wild.analysis_max_dim, 640);
         assert_eq!(wild.video_max_frames, 1);
+    }
+
+    #[test]
+    fn a_card_storage_approval_needs_both_folders_it_approves() {
+        let with = |copy1: Option<&str>, copy2: Option<&str>| {
+            AppSettings {
+                card_copy1_root: copy1.map(str::to_string),
+                card_copy2_root: copy2.map(str::to_string),
+                card_storage_approved: true,
+                ..Default::default()
+            }
+            .sanitised()
+        };
+        assert!(with(Some("\\\\nas\\footage"), Some("D:\\copy")).card_storage_approved);
+        assert!(!with(Some("\\\\nas\\footage"), None).card_storage_approved);
+        assert!(!with(Some("  "), Some("D:\\copy")).card_storage_approved);
+        assert_eq!(with(Some(" D:\\a "), None).card_copy1_root.as_deref(), Some("D:\\a"));
     }
 
     #[test]

@@ -1,6 +1,8 @@
 import { useEffect, useState, type MouseEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { pickFolder } from '../pickers'
+import { isTauri } from '../transport'
+import { CardImport } from './cardImport'
 import type { Album, Media, ShootSummary } from '@skwad/shared-types'
 import * as api from '../api'
 import { thumbUrl } from '../media'
@@ -26,6 +28,16 @@ export function Processing({ projects, save, onPublished }: { projects: Project[
   const [showAllMedia, setShowAllMedia] = useState(false)
   const [collectionSearch, setCollectionSearch] = useState('')
   const [importing, setImporting] = useState(false)
+  // A camera card is copied by this computer, so only the desktop window offers it. An import that
+  // was left unfinished, or finished but not yet added, opens the dialog once so it is not forgotten.
+  const [importingCard, setImportingCard] = useState(false)
+  const cardImport = useQuery({ queryKey: ['card-import'], queryFn: api.cardImportStatus, enabled: isTauri() })
+  const [cardNoticed, setCardNoticed] = useState(false)
+  useEffect(() => {
+    if (cardNoticed || !cardImport.data) return
+    setCardNoticed(true)
+    if (cardImport.data.state !== 'idle') setImportingCard(true)
+  }, [cardImport.data, cardNoticed])
   const [selected, setSelected] = useState<Media[] | null>(null)
   const [addingToExisting, setAddingToExisting] = useState<Media[] | null>(null)
   const [autoTagSource, setAutoTagSource] = useState<number | null>(null)
@@ -97,7 +109,7 @@ export function Processing({ projects, save, onPublished }: { projects: Project[
     }
   }
   return <>
-    <header className="pw-heading pw-processing-heading"><div><span className="pw-eyebrow">Your reusable library</span><h1>Media Processing</h1><p>Import once. Find people. Create as many collections as you need.</p></div><button className="primary" onClick={() => setImporting(true)}>Add media</button></header>
+    <header className="pw-heading pw-processing-heading"><div><span className="pw-eyebrow">Your reusable library</span><h1>Media Processing</h1><p>Import once. Find people. Create as many collections as you need.</p></div><div className="actions">{isTauri() && <button onClick={() => setImportingCard(true)}>Add from a camera card</button>}<button className="primary" onClick={() => setImporting(true)}>Add media</button></div></header>
     {activeJobs.length > 0 && <section className="pw-live-processing" aria-labelledby="live-processing-title"><div className="pw-live-title"><div><span className="live-badge">Live</span><h2 id="live-processing-title">Processing now</h2></div><span>{activeJobs.length} active</span></div><div className="pw-jobs">{activeJobs.map(shoot => <JobCard key={shoot.id} shoot={shoot} live onOpen={() => { setSource(shoot.id); setTab('library'); setTool(null) }} onActions={event => openSourceMenu(shoot, event)} />)}</div></section>}
     <div className="pw-tabs" aria-label="Media Processing views"><button aria-pressed={tab === 'library'} onClick={() => { setTab('library'); setTool(null) }}>Media library</button><button aria-pressed={tab === 'jobs'} onClick={() => { setTab('jobs'); setTool(null) }}>Processed jobs</button><button aria-pressed={tab === 'tags'} onClick={() => { setTab('tags'); setTool(null) }}>Tag media</button><button aria-pressed={tab === 'auto-tags'} onClick={() => { setTab('auto-tags'); setTool(null) }}>Auto tags</button><button aria-pressed={tab === 'pre-process'} onClick={() => { setTab('pre-process'); setTool(null) }}>Pre-Process</button></div>
     {shoots.isError && <p role="alert" className="pw-error">Media sources could not be loaded. <button onClick={() => void shoots.refetch()}>Retry</button></p>}
@@ -131,6 +143,7 @@ export function Processing({ projects, save, onPublished }: { projects: Project[
     {tab === 'pre-process' && <PreProcess onCollect={setSelected} onAddToExisting={setAddingToExisting} />}
     {sourceMenu && menuSource && <SourceContextMenu shoot={menuSource} x={sourceMenu.x} y={sourceMenu.y} busy={busySourceId === menuSource.id} onClose={() => setSourceMenu(null)} onOpen={() => { setSource(menuSource.id); setTab('library'); setTool(null) }} onReprocess={() => void reprocessSource(menuSource)} onRename={() => setRenamingSource(menuSource)} onShowFolder={() => void api.openPath(menuSource.sourcePath).catch(error => pushNotice({ level: 'error', message: String(error) }))} onRemove={() => void removeSource(menuSource)} />}
     {renamingSource && <RenameSourceDialog shoot={renamingSource} onClose={() => setRenamingSource(null)} onSave={async name => { setBusySourceId(renamingSource.id); try { await api.renameShoot(renamingSource.id, name); await refreshSources(); setRenamingSource(null); pushNotice({ level: 'success', message: `Renamed to ${name}.` }) } catch (error) { pushNotice({ level: 'error', message: String(error) }) } finally { setBusySourceId(null) } }} busy={busySourceId === renamingSource.id} />}
+    {importingCard && <WorkspaceDialog title="Add media from a camera card" onClose={() => setImportingCard(false)}><CardImport onClose={() => setImportingCard(false)} onCreated={() => { setSource(null); setTab('library'); setImportingCard(false) }} /></WorkspaceDialog>}
     {importing && <ImportMedia onClose={() => setImporting(false)} onCreated={() => { setSource(null); setTab('library'); setImporting(false) }} />}
     {selected && <PublishCollection media={selected} projects={projects} save={save} onClose={() => setSelected(null)} onPublished={id => { setSelected(null); onPublished(id) }} />}
     {addingToExisting && <AddToExistingCollection media={addingToExisting} projects={projects} save={save} onClose={() => setAddingToExisting(null)} onAdded={(_projectId, _collectionId, added) => { setAddingToExisting(null); pushNotice({ level: 'success', message: added > 0 ? `Added ${added} file${added === 1 ? '' : 's'} to the collection.` : 'Those files were already in that collection.' }) }} />}

@@ -265,7 +265,7 @@ macro_rules! command_registry {
             // --- shoots --------------------------------------------------
             list_shoots() -> Vec<ShootSummary> = $crate::api::commands::list_shoots;
             get_shoot(shoot_id: i64) -> Option<ShootSummary> = $crate::api::commands::get_shoot;
-            create_shoot(name: String, source_path: String) -> Shoot = $crate::api::commands::create_shoot;
+            create_shoot(name: String, source_path: String, ingest_batch_id: Option<String>) -> Shoot = $crate::api::commands::create_shoot;
             rename_shoot(shoot_id: i64, name: String) -> () = $crate::api::commands::rename_shoot;
             delete_shoot_index(shoot_id: i64) -> () = $crate::api::commands::delete_shoot_index;
             clear_selected_scanned_data(shoot_ids: Vec<i64>) -> usize = $crate::api::commands::clear_selected_scanned_data;

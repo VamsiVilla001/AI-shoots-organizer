@@ -5692,6 +5692,7 @@ dependencies = [
  "skwad-export-engine",
  "skwad-face-detection",
  "skwad-face-recognition",
+ "skwad-ingest",
  "skwad-media-core",
  "skwad-video-analysis",
  "tauri",

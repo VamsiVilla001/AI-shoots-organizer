@@ -26,6 +26,7 @@ import type {
   Album,
   AppInfo,
   AppSettings,
+  CardImportStatus,
   BoundingBox,
   ClusterSummary,
   EmbeddingCohorts,
@@ -184,8 +185,22 @@ export const replaceProjectMembers = (projectId: string, members: ProjectMember[
 
 export const listShoots = () => call<ShootSummary[]>('list_shoots')
 export const getShoot = (shootId: number) => call<ShootSummary | null>('get_shoot', { shootId })
-export const createShoot = (name: string, sourcePath: string) =>
-  call<Shoot>('create_shoot', { name, sourcePath })
+export const createShoot = (name: string, sourcePath: string, ingestBatchId?: string) =>
+  call<Shoot>('create_shoot', { name, sourcePath, ingestBatchId: ingestBatchId ?? null })
+
+// --- card import (this machine copies the card; the server makes the shoot) -----
+
+export const cardImportStart = (request: {
+  name: string
+  card: string
+  copy1Root: string
+  copy2Root: string
+  storageApproval: { copy1: string; copy2: string } | null
+}) => call<CardImportStatus>('card_import_start', { request })
+export const cardImportResume = () => call<CardImportStatus>('card_import_resume')
+export const cardImportStatus = () => call<CardImportStatus>('card_import_status')
+export const cardImportCancel = () => call<void>('card_import_cancel')
+export const cardImportClear = () => call<void>('card_import_clear')
 export const renameShoot = (shootId: number, name: string) =>
   call<void>('rename_shoot', { shootId, name })
 export const deleteShootIndex = (shootId: number) => call<void>('delete_shoot_index', { shootId })

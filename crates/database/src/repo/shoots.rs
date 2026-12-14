@@ -29,6 +29,24 @@ pub fn create(conn: &mut dyn Db, name: &str, source_path: &str) -> Result<Shoot>
     map(&row)
 }
 
+/// The shoot for one card import, made on the first call and found again on every later one.
+/// The flag says whether this call made it.
+pub fn create_for_batch(conn: &mut dyn Db, name: &str, source_path: &str, batch_id: &str) -> Result<(Shoot, bool)> {
+    let ts = now();
+    let inserted = conn.row_opt(
+        "INSERT INTO shoots (name, source_path, status, created_at, updated_at, ingest_batch_id)
+         VALUES ($1, $2, $3, $4, $4, $5)
+         ON CONFLICT (ingest_batch_id) WHERE ingest_batch_id IS NOT NULL DO NOTHING
+         RETURNING *",
+        params![name, source_path, ShootStatus::Created.as_str(), ts, batch_id],
+    )?;
+    if let Some(row) = inserted {
+        return Ok((map(&row)?, true));
+    }
+    let existing = conn.row_one("SELECT * FROM shoots WHERE ingest_batch_id = $1", params![batch_id])?;
+    Ok((map(&existing)?, false))
+}
+
 pub fn get_by_id(conn: &mut dyn Db, id: i64) -> Result<Option<Shoot>> {
     conn.row_opt("SELECT * FROM shoots WHERE id = $1", params![id])?
         .as_ref()
@@ -229,6 +247,33 @@ mod tests {
 
         set_status(&mut conn, shoot.id, ShootStatus::Completed).unwrap();
         assert_eq!(get_by_id(&mut conn, shoot.id).unwrap().unwrap().status, "completed");
+    }
+
+    #[test]
+    fn a_card_batch_makes_one_shoot_however_often_it_is_asked() {
+        let db = Database::open_test().unwrap();
+        let mut conn = db.conn().unwrap();
+        let batch = "0198a1b2-0000-7000-8000-000000000001";
+
+        let (first, made) = create_for_batch(&mut conn, "Finals card 1", "D:\\ingest\\a", batch).unwrap();
+        assert!(made);
+        let (again, made_again) = create_for_batch(&mut conn, "Finals card 1 (retry)", "D:\\ingest\\a", batch).unwrap();
+        assert!(!made_again);
+        assert_eq!(again.id, first.id);
+        assert_eq!(again.name, "Finals card 1", "the retry changes nothing");
+
+        // Another batch, and a folder added twice by hand, are still their own shoots.
+        let (other, made_other) = create_for_batch(
+            &mut conn,
+            "Finals card 2",
+            "D:\\ingest\\b",
+            "0198a1b2-0000-7000-8000-000000000002",
+        )
+        .unwrap();
+        assert!(made_other && other.id != first.id);
+        create(&mut conn, "Folder", "D:\\shoots\\x").unwrap();
+        create(&mut conn, "Folder", "D:\\shoots\\x").unwrap();
+        assert_eq!(list_summaries(&mut conn).unwrap().len(), 4);
     }
 
     #[test]

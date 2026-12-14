@@ -167,10 +167,14 @@ pub fn get_shoot(ctx: &Ctx, shoot_id: i64) -> Result<Option<ShootSummary>> {
 }
 
 /// Creates a shoot and immediately queues the scan.
+///
+/// A card import names its batch. Asked again for the same batch, because the first answer never
+/// arrived, this returns the shoot that call made and queues nothing.
 pub fn create_shoot(
     ctx: &Ctx,
     name: String,
     source_path: String,
+    ingest_batch_id: Option<String>,
 ) -> Result<Shoot> {
     let name = name.trim().to_string();
     if name.is_empty() {
@@ -181,11 +185,28 @@ pub fn create_shoot(
         return Err(err(format!("{source_path} is not a folder")));
     }
 
-    let shoot = {
-        let mut conn = ctx.state.db.conn()?;
-        let shoot = shoots::create(&mut conn, &name, &source_path)?;
-        jobs::enqueue(&mut conn, shoot.id, JobKind::Scan, None, stages::priority::SCAN, None)?;
-        shoot
+    let batch = ingest_batch_id.as_deref().map(str::trim).filter(|id| !id.is_empty());
+    let shoot = match batch {
+        // The shoot and its scan are made together, so a repeat never finds a shoot with no scan.
+        Some(batch) => {
+            let (shoot, made) = ctx.state.db.transaction(|conn| {
+                let (shoot, made) = shoots::create_for_batch(conn, &name, &source_path, batch)?;
+                if made {
+                    jobs::enqueue(conn, shoot.id, JobKind::Scan, None, stages::priority::SCAN, None)?;
+                }
+                Ok((shoot, made))
+            })?;
+            if !made {
+                return Ok(shoot);
+            }
+            shoot
+        }
+        None => {
+            let mut conn = ctx.state.db.conn()?;
+            let shoot = shoots::create(&mut conn, &name, &source_path)?;
+            jobs::enqueue(&mut conn, shoot.id, JobKind::Scan, None, stages::priority::SCAN, None)?;
+            shoot
+        }
     };
 
     ctx.state.resume_shoot(shoot.id);

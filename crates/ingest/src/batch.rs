@@ -100,6 +100,24 @@ pub fn check_roots(source: &Path, copy1_root: &Path, copy2_root: &Path) -> Resul
     refuse_overlap(&[("the card", &source), ("copy 1", &root1), ("copy 2", &root2)])
 }
 
+/// Refuses unless two copy folders are on storage that cannot fail together: disks the operating
+/// system shows to be separate, or storage it cannot name that the office operator has approved.
+/// Nothing is written, so a caller can refuse to start a copy whose card could never be released.
+pub fn check_storage(copy1: &Path, copy2: &Path, storage: Probe, approved: bool) -> Result<()> {
+    match judge(&storage(copy1), &storage(copy2)) {
+        Independence::Proven => Ok(()),
+        Independence::Unknown if approved => Ok(()),
+        Independence::Unknown => Err(IngestError::ReleaseRefused(
+            "this tool cannot tell whether the two copies are on separate storage, \
+             and the office operator has not approved this pair of folders"
+                .into(),
+        )),
+        Independence::Shared(what) => Err(IngestError::ReleaseRefused(format!(
+            "both copies are on {what}, where one failure would lose both"
+        ))),
+    }
+}
+
 /// The name this tool gives itself in manifests.
 pub fn default_tool() -> String {
     format!("skwad-ingest {}", env!("CARGO_PKG_VERSION"))
@@ -575,22 +593,14 @@ impl Batch {
         Ok(())
     }
 
-    /// Refuses unless the two copies are on storage that cannot fail together: disks the operating
-    /// system shows to be separate, or storage it cannot name that the office operator has approved.
+    /// [`check_storage`] for this batch's two folders, where the files really are.
     pub fn check_storage(&self) -> Result<()> {
-        let [copy1, copy2] = [0, 1].map(|copy| (self.spec.storage)(&self.copy_dirs[copy]));
-        match judge(&copy1, &copy2) {
-            Independence::Proven => Ok(()),
-            Independence::Unknown if self.spec.storage_approved => Ok(()),
-            Independence::Unknown => Err(IngestError::ReleaseRefused(
-                "this tool cannot tell whether the two copies are on separate storage, \
-                 and the office operator has not approved this pair of folders"
-                    .into(),
-            )),
-            Independence::Shared(what) => Err(IngestError::ReleaseRefused(format!(
-                "both copies are on {what}, where one failure would lose both"
-            ))),
-        }
+        check_storage(
+            &self.copy_dirs[0],
+            &self.copy_dirs[1],
+            self.spec.storage,
+            self.spec.storage_approved,
+        )
     }
 
     /// Lets the card go: the caller may now tell the shooter it is safe to format. Refuses unless

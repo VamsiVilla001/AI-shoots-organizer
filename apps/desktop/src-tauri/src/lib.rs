@@ -1,5 +1,6 @@
 //! SKWAD Media Organiser — application wiring.
 
+pub mod card_import;
 pub mod client;
 pub mod commands;
 pub mod db_setup;
@@ -42,6 +43,12 @@ pub fn run() {
                 .app_data_dir()
                 .map_err(|e| format!("could not resolve the application data directory: {e}"))?;
             let migration = paths::migrate_legacy_data_dir(&data_dir)?;
+
+            // A card is copied on the machine it is in, whichever library the shoot ends up in.
+            app.manage(Arc::new(card_import::CardImports::new(
+                &data_dir,
+                skwad_ingest::storage::probe,
+            )));
 
             // A client installation holds a server address instead of a
             // library: nothing below about databases applies to it.
@@ -281,6 +288,11 @@ pub fn run() {
             native::reveal_in_folder,
             native::open_path,
             native::network_paths,
+            card_import::card_import_start,
+            card_import::card_import_resume,
+            card_import::card_import_status,
+            card_import::card_import_cancel,
+            card_import::card_import_clear,
             // players
             commands::list_people,
             commands::list_enrolled_people,

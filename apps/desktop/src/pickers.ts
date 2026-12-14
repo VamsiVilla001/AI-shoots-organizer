@@ -73,6 +73,16 @@ export async function pickFolder(
   })
 }
 
+/**
+ * A folder on this machine, whatever the server can see: a camera card, or the drive a second
+ * copy goes to. Nothing is translated to a network path, because nothing here is read by the server.
+ */
+export async function pickLocalFolder(title: string): Promise<string | null> {
+  if (!isTauri()) throw new UnsupportedByTransport('Choosing a folder on this computer')
+  const picked = await open({ directory: true, multiple: false, title })
+  return typeof picked === 'string' ? picked : null
+}
+
 /** Local files the person has — reference photos, a video, a roster. */
 export async function pickFiles(options: {
   title: string

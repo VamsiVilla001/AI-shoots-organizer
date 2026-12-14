@@ -8,6 +8,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { mockIPC } from '@tauri-apps/api/mocks'
 import type { Group, Media, MediaQuery, PersonSummary, Project, ShootSummary } from '@skwad/shared-types'
 import App from '../App'
+import { bootTransport } from '../transport'
 import '../styles.css'
 
 if (!import.meta.env.DEV || isTauri()) throw new Error('Sample workspace is only available in the development browser.')
@@ -49,9 +50,20 @@ let previewProjects: Project[] = sampleProjects
 try { const saved = JSON.parse(localStorage.getItem(projectKey) ?? 'null'); if (Array.isArray(saved)) previewProjects = saved } catch { /* Start from sample projects. */ }
 const persistProjects = () => localStorage.setItem(projectKey, JSON.stringify(previewProjects))
 
+// `?card=idle|copying|released|stopped` shows the camera-card import in that state, as if inside the desktop window.
+const cardPreview = new URLSearchParams(location.search).get('card')
+const cardStatus = (state: string) => ({ state: state === 'stopped' ? 'doNotFormat' : state, batchId: state === 'idle' ? null : '0198a1b2-0000-7000-8000-000000000001', name: state === 'idle' ? null : 'BGIS 2026 Day 1', sourcePath: state === 'idle' ? null : 'D:/ingest/bgis-2026-day-1', filesTotal: 24, copy1Done: state === 'copying' ? 24 : 24, copy2Done: state === 'copying' ? 9 : 24, message: state === 'copying' ? 'Copying. Keep the card in.' : state === 'stopped' ? 'DCIM/100CANON/IMG_0002.CR3 already exists with different content; it is never overwritten' : null })
 mockIPC((command, args) => {
   const a = (args ?? {}) as Record<string, unknown>
   switch (command) {
+    case 'startup_status': return { kind: 'ready' }
+    case 'get_settings': return { cardCopy1Root: '\\\\nas\\footage\\ingest', cardCopy2Root: 'E:\\Card copies', cardStorageApproved: true }
+    case 'card_import_status': return cardStatus(cardPreview ?? 'idle')
+    case 'card_import_start': return cardStatus('copying')
+    case 'card_import_resume': return cardStatus('copying')
+    case 'card_import_clear': case 'card_import_cancel': return null
+    // Making the shoot waits, so the "adding it to the library" screen can be seen.
+    case 'create_shoot': return new Promise(() => {})
     case 'catalogue_session_status': return { authenticatedOnce: true, passwordChangeRequired: false, accountId: 'workspace-preview', email: profile.email, deviceKeyId: null }
     case 'get_user_profile': return profile
     case 'list_projects': return previewProjects
@@ -104,5 +116,8 @@ mockIPC((command, args) => {
   }
 }, { shouldMockEvents: true })
 
+// The preview stands in for the desktop window, so it boots the desktop transport the way main.tsx does.
+;(globalThis as { isTauri?: boolean }).isTauri = true
+await bootTransport()
 const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 15000 } } })
 ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode><QueryClientProvider client={client}><App /></QueryClientProvider></React.StrictMode>)

@@ -946,6 +946,53 @@ async fn a_shoot_cannot_be_made_from_a_folder_outside_the_media_roots() {
 
 // --- what the first round of fixes left open -------------------------------------
 
+/// Task 12. A desktop that never heard back about a card's shoot asks again with the same batch.
+#[tokio::test]
+async fn a_card_batch_asked_for_twice_is_one_shoot_with_one_scan() {
+    let h = harness();
+    add_user(&h, "editor@example.com", "correct horse battery", skwad_app_core::api::UserRole::Member);
+    let token = token_for(&h, "editor@example.com", "correct horse battery").await;
+
+    let folder = h.media_root().join("ingest").join("0198a1b2-0000-7000-8000-000000000001");
+    std::fs::create_dir_all(&folder).unwrap();
+    let ask = |name: &str| {
+        serde_json::json!({
+            "name": name,
+            "sourcePath": folder.to_string_lossy(),
+            "ingestBatchId": "0198a1b2-0000-7000-8000-000000000001",
+        })
+    };
+
+    let (status, first) = call(&h, "create_shoot", ask("Finals card 1"), &token).await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let (status, again) = call(&h, "create_shoot", ask("Finals card 1"), &token).await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert_eq!(again["id"], first["id"], "the repeat is given the shoot the first call made");
+
+    let (_, shoots) = call(&h, "list_shoots", serde_json::Value::Null, &token).await;
+    assert_eq!(shoots.as_array().unwrap().len(), 1, "{shoots}");
+
+    let shoot_id = first["id"].as_i64().unwrap();
+    let core = Arc::clone(&h.state().core);
+    let scans: i64 = on_thread(move || {
+        use skwad_database::Db as _;
+        let mut conn = core.db.conn().unwrap();
+        conn.row_one(
+            "SELECT count(*) FROM jobs WHERE shoot_id = $1 AND kind = 'scan'",
+            skwad_database::params![shoot_id],
+        )
+        .unwrap()
+        .get(0)
+    });
+    assert_eq!(scans, 1, "the repeat queued nothing");
+
+    // The same folder added by hand, with no batch, is still a shoot of its own.
+    let by_hand = serde_json::json!({ "name": "By hand", "sourcePath": folder.to_string_lossy() });
+    let (status, other) = call(&h, "create_shoot", by_hand, &token).await;
+    assert_eq!(status, StatusCode::OK, "{other}");
+    assert_ne!(other["id"], first["id"]);
+}
+
 fn get(uri: &str, token: &str) -> Request<Body> {
     Request::builder()
         .uri(uri)

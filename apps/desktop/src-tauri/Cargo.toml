@@ -25,6 +25,7 @@ skwad-database = { path = "../../../crates/database" }
 skwad-export-engine = { path = "../../../crates/export-engine" }
 skwad-face-detection = { path = "../../../crates/face-detection" }
 skwad-face-recognition = { path = "../../../crates/face-recognition" }
+skwad-ingest = { path = "../../../crates/ingest" }
 skwad-media-core = { path = "../../../crates/media-core" }
 skwad-video-analysis = { path = "../../../crates/video-analysis" }
 

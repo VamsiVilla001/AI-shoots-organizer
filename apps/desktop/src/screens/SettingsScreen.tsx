@@ -172,6 +172,36 @@ export function SettingsScreen() {
 
       <div className="card roster-card"><RosterImport /></div>
 
+      {isAdmin && (
+        <div className="card">
+          <h2>Card import</h2>
+          <div className="hint">
+            Where the two copies of a camera card go. The first is a folder the server can read, inside a media root;
+            the second is on another drive. Only an administrator can change this.
+          </div>
+          <label className="field">
+            <span>First copy folder</span>
+            <input value={draft.cardCopy1Root ?? ''} onChange={(e) => set('cardCopy1Root', e.target.value || null)} />
+          </label>
+          <label className="field">
+            <span>Second copy folder</span>
+            <input value={draft.cardCopy2Root ?? ''} onChange={(e) => set('cardCopy2Root', e.target.value || null)} />
+          </label>
+          <label className="checkbox-row">
+            <input
+              type="checkbox"
+              checked={draft.cardStorageApproved}
+              onChange={(e) => set('cardStorageApproved', e.target.checked)}
+            />
+            I traced these two folders to separate storage
+          </label>
+          <div className="hint">
+            Only used where a computer cannot tell for itself, as with a network share. Two folders on one disk are
+            refused whatever is ticked here.
+          </div>
+        </div>
+      )}
+
       <div className="settings-grid">
         <div className="card">
           <h2>AI Runtime</h2>

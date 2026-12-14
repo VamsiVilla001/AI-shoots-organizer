@@ -740,8 +740,28 @@ export interface AppSettings {
   scanRecursive: boolean
   ffmpegDirectory: string | null
 
+  /** Card import, library-wide: where the two copies go, and the pair the administrator approved. */
+  cardCopy1Root: string | null
+  cardCopy2Root: string | null
+  cardStorageApproved: boolean
+
   detectorModel: string | null
   embedderModel: string | null
+}
+
+export type CardImportState = 'idle' | 'copying' | 'released' | 'doNotFormat'
+
+/** The one card import this machine is running or waiting to finish. */
+export interface CardImportStatus {
+  state: CardImportState
+  batchId: string | null
+  name: string | null
+  /** Copy 1's batch folder: what the shoot is made from. */
+  sourcePath: string | null
+  filesTotal: number
+  copy1Done: number
+  copy2Done: number
+  message: string | null
 }
 
 export interface AppPaths {
