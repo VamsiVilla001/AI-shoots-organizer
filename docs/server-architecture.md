@@ -300,6 +300,38 @@ ingest landing folder and a second destination on independent storage.
 Changing either path clears the approval checkbox. Confirm actual NAS
 backing and permissions before accepting any pair the OS cannot identify.
 
+### Frames from worker machines
+
+A worker machine that claims analysis jobs uploads its review frames one request
+at a time (`POST /api/work/{id}/artifact`) and then posts the analysis
+(`POST /api/work/{id}/result`). Every call carries the lease token the claim
+issued, and the lease is what decides who may change anything.
+
+- **Rows and completion** (tasks 06 and 14). The result route locks the job row
+  under the token, writes the analysis and completes the job in one transaction.
+  A worker whose lease was reaped and reissued writes nothing, and a result that
+  already committed cannot be delivered again.
+- **Frames** (task 14). An uploaded frame is kept in
+  `face_cache/video_frames_staging/<job>/<token>/`, not in the cache the review
+  screens read. The save runs while the job row is locked under the machine and
+  token, and the reaper and a new claim both have to update that row, so they
+  wait for it. A worker that lost its lease is refused with `409` and keeps
+  nothing. The result route reads only the frames staged under its own token and
+  publishes them after the analysis commits. A settled job's staging folder is
+  removed; `fail` and `release` remove their own lease's folder.
+- **What clients see.** A frame is no longer in the cache between its upload and
+  its result. Before this, a video result removed every cached frame of the video
+  after committing and re-added only the frames inside the result body, which
+  the wire format leaves out, so the frames a remote worker had just uploaded
+  were deleted. They are kept now. An upload for a job that does not exist
+  answers `409`, like any other lost lease; it used to answer `404`.
+- **Not fenced.** The copy into the cache runs after the commit, outside the
+  lock. A later analysis of the same file would have to be claimed, finished and
+  delivered inside that copy to interleave with it, and two analyses of one file
+  can already interleave their rows the same way. A worker that crashes and
+  whose job the reaper then fails leaves its staging folder behind until the job
+  is retried and settles. The folder counts towards the cache size in Settings.
+
 ### Verified
 
 Driven with `curl` against a running server, a temporary data directory and

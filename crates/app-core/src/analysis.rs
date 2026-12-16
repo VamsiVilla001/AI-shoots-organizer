@@ -612,4 +612,51 @@ mod tests {
         assert_eq!(faces::for_media(&mut conn, item.id).unwrap().len(), 1, "still one result");
         assert_eq!(jobs::get_by_id(&mut conn, job_id).unwrap().unwrap().finished_at, done.finished_at);
     }
+
+    /// Task 14, the frames half. The cache the review screens read changes only
+    /// when the current lease holder's analysis commits: a stale holder's frames
+    /// are not cached and the video's earlier frames are not cleared for it, and
+    /// a repeated delivery caches nothing again.
+    #[test]
+    fn only_the_current_lease_holder_publishes_review_frames() {
+        use skwad_database::models::JobKind;
+
+        let db = Database::open_test().unwrap();
+        let cache_dir = tempfile::tempdir().unwrap();
+        let cache = VideoFrameCache::new(cache_dir.path());
+        let item = video_row(&db);
+        cache.store_encoded(&[9], &item.content_key, 9.0).unwrap();
+        let with_frame = |at: f64| AnalysisOutput {
+            review_frames: vec![ReviewFrame { timestamp: at, jpeg: vec![1] }],
+            ..one_face(0.1)
+        };
+
+        let mut conn = db.conn().unwrap();
+        let job_id = jobs::enqueue(&mut conn, item.shoot_id, JobKind::AnalyseVideo, Some(item.id), 120, None).unwrap();
+        let a = jobs::claim_next(&mut conn, None, "worker-a").unwrap().unwrap();
+        let stale = a.token().unwrap().to_string();
+        conn.exec(
+            "UPDATE jobs SET lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = $1",
+            skwad_database::params![job_id],
+        )
+        .unwrap();
+        jobs::reap_expired(&mut conn).unwrap();
+        let b = jobs::claim_next(&mut conn, None, "worker-b").unwrap().unwrap();
+        let current = b.token().unwrap().to_string();
+
+        let late = apply_analysis_for_job(&db, &cache, &item, with_frame(1.0), job_id, &stale).unwrap();
+        assert!(late.is_none());
+        assert_eq!(cache.read(&item.content_key, 1.0).unwrap(), None, "the stale holder's frame is not cached");
+        assert!(cache.read(&item.content_key, 9.0).unwrap().is_some(), "and the earlier frames were not cleared for it");
+
+        let settled = apply_analysis_for_job(&db, &cache, &item, with_frame(2.0), job_id, &current).unwrap();
+        assert!(settled.is_some());
+        assert!(cache.read(&item.content_key, 2.0).unwrap().is_some(), "the current holder's frame is cached");
+        assert_eq!(cache.read(&item.content_key, 9.0).unwrap(), None, "in place of the earlier ones");
+
+        std::fs::remove_file(cache.path_for(&item.content_key, 2.0)).unwrap();
+        let again = apply_analysis_for_job(&db, &cache, &item, with_frame(2.0), job_id, &current).unwrap();
+        assert!(again.is_none());
+        assert_eq!(cache.read(&item.content_key, 2.0).unwrap(), None, "a repeated delivery caches nothing");
+    }
 }

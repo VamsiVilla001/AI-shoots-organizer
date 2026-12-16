@@ -35,6 +35,7 @@ use skwad_database::Db;
 use tower::ServiceExt;
 
 use crate::error::{blocking, ApiError, ApiResult};
+use crate::frames;
 use crate::state::ServerState;
 
 // --- authentication ---------------------------------------------------------------
@@ -285,7 +286,9 @@ pub struct ArtifactQuery {
     pub t: f64,
 }
 
-/// `POST /api/work/{id}/artifact?t=` — one review frame, as JPEG bytes.
+/// `POST /api/work/{id}/artifact?t=` — one review frame, as JPEG bytes. It is
+/// kept aside under the lease and reaches the cache only when the result
+/// commits; a worker that no longer holds the lease is refused.
 pub async fn artifact(
     State(state): State<Arc<ServerState>>,
     Extension(machine): Extension<Machine>,
@@ -303,13 +306,14 @@ pub async fn artifact(
     let token = lease_header(&headers)?;
     let core = Arc::clone(&state.core);
     blocking(move || {
-        let mut conn = core.db.conn()?;
-        let job = held_by(&mut conn, job_id, &machine, &token)?;
-        let media = media_of(&mut conn, &job)?;
-        drop(conn);
-        core.video_frames
-            .store_encoded(&body, &media.content_key, query.t)
+        let kept = frames::stage(&core.db, &frames::staging_root(&core), job_id, &machine.id, &token, query.t, &body)
             .map_err(|error| ApiError::internal(format!("could not keep the review frame: {error}")))?;
+        if !kept {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "this machine no longer holds the lease on that job",
+            ));
+        }
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -317,7 +321,8 @@ pub async fn artifact(
 
 /// `POST /api/work/{id}/result` — applies the analysis and settles the job
 /// in one transaction, under the lease. A result whose lease has moved on
-/// writes nothing.
+/// writes nothing. The review frames uploaded under the lease are published
+/// after that transaction commits, and only then.
 pub async fn result(
     State(state): State<Arc<ServerState>>,
     Extension(machine): Extension<Machine>,
@@ -331,11 +336,18 @@ pub async fn result(
         let media = media_of(&mut conn, &job)?;
         drop(conn);
 
-        let outcome =
-            apply_analysis_for_job(&core.db, &core.video_frames, &media, request.output, job.id, &request.token)
-                .map_err(|error| ApiError::internal(format!("could not store the analysis: {error}")))?;
+        let root = frames::staging_root(&core);
+        let mut output = request.output;
+        output.review_frames = frames::take(&root, job.id, &request.token);
+        let outcome = apply_analysis_for_job(&core.db, &core.video_frames, &media, output, job.id, &request.token)
+            .map_err(|error| ApiError::internal(format!("could not store the analysis: {error}")))?;
 
         let settled = outcome.is_some();
+        if settled {
+            frames::discard_job(&root, job.id);
+        } else {
+            frames::discard(&root, job.id, &request.token);
+        }
         if let Some(outcome) = outcome {
             let mut conn = core.db.conn()?;
             settle_telemetry(&mut conn, &job, true);
@@ -369,6 +381,7 @@ pub async fn fail(
         let job = held_by(&mut conn, job_id, &machine, &request.token)?;
         let error = format!("{}: {}", machine.name, request.error);
         let state_after = jobs::fail(&mut conn, job.id, &request.token, &error)?;
+        frames::discard(&frames::staging_root(&core), job.id, &request.token);
         tracing::warn!(job = job.id, machine = %machine.name, error = %request.error, "remote job failed");
         if state_after == Some(JobState::Failed) {
             if let Some(media_id) = job.media_id {
@@ -413,6 +426,7 @@ pub async fn release(
         let mut conn = core.db.conn()?;
         let job = held_by(&mut conn, job_id, &machine, &request.token)?;
         let settled = jobs::release(&mut conn, job.id, &request.token)?;
+        frames::discard(&frames::staging_root(&core), job.id, &request.token);
         if let Some(reason) = request.blocked.as_deref() {
             core.record_blockage_for(Some(&machine.name), job.shoot_id, &job.kind, reason);
         }

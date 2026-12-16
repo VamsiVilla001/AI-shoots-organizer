@@ -579,7 +579,10 @@ async fn a_worker_machine_claims_computes_and_delivers_through_the_work_routes()
         .await
         .unwrap();
     assert_eq!(frame.status(), StatusCode::NO_CONTENT);
-    assert!(h.state().core.video_frames.read("key-a.jpg", 1.5).unwrap().is_some());
+    assert!(
+        h.state().core.video_frames.read("key-a.jpg", 1.5).unwrap().is_none(),
+        "an uploaded frame waits for the result to commit"
+    );
 
     let output = serde_json::json!({
         "token": lease,
@@ -602,6 +605,10 @@ async fn a_worker_machine_claims_computes_and_delivers_through_the_work_routes()
     )
     .await;
     assert_eq!(delivered["settled"], true);
+    assert!(
+        h.state().core.video_frames.read("key-a.jpg", 1.5).unwrap().is_some(),
+        "and is cached once it has"
+    );
     let core = Arc::clone(&h.state().core);
     let media_a = media_ids[0];
     let (face_count, model_key, job_state, media_status) = on_thread(move || {
@@ -2021,4 +2028,196 @@ async fn a_backup_restores_onto_a_clean_server_with_everything_editors_made() {
 
     drop(r);
     drop(scratch);
+}
+
+// --- worker leases and the review-frame cache ------------------------------------
+
+const VIDEO_KEY: &str = "videokey";
+const FRAME_FROM_A: &[u8] = &[0xFF, 0xD8, 0x0A, 0xFF, 0xD9];
+const FRAME_FROM_B: &[u8] = &[0xFF, 0xD8, 0x0B, 0xFF, 0xD9];
+
+struct QueuedVideo {
+    media_id: i64,
+    job_id: i64,
+}
+
+/// Two enrolled worker machines (`token-a`, `token-b`) and a video waiting for
+/// analysis. The queue is driven directly: the claim route is not what the
+/// lease tests below are about.
+fn queue_a_video(h: &Harness) -> QueuedVideo {
+    use skwad_database::models::{JobKind, MediaType, NewMedia};
+    use skwad_database::repo::machines::{self, Capabilities};
+    use skwad_database::repo::{jobs, media as media_repo, shoots};
+
+    let core = Arc::clone(&h.state().core);
+    on_thread(move || {
+        let mut conn = core.db.conn().unwrap();
+        let capabilities = Capabilities {
+            app_version: "test".into(),
+            gpu: None,
+            detector_hash: None,
+            embedder_hash: None,
+            ai_workers: 1,
+            on_battery: false,
+        };
+        for (id, token) in [("laptop-a", "token-a"), ("laptop-b", "token-b")] {
+            machines::enrol(&mut conn, id, id, token, None, &capabilities).unwrap();
+        }
+        let shoot = shoots::create(&mut conn, "Match day", "C:\\shoot").unwrap();
+        let media_id = media_repo::upsert(
+            &mut conn,
+            &NewMedia {
+                shoot_id: shoot.id,
+                path: "C:\\shoot\\clip.mp4".into(),
+                filename: "clip.mp4".into(),
+                media_type: MediaType::Video,
+                extension: "mp4".into(),
+                file_size: 1,
+                content_key: VIDEO_KEY.into(),
+                captured_at: None,
+                normalized_relative_path: None,
+            },
+        )
+        .unwrap();
+        let job_id = jobs::enqueue(&mut conn, shoot.id, JobKind::AnalyseVideo, Some(media_id), 120, None).unwrap();
+        QueuedVideo { media_id, job_id }
+    })
+}
+
+/// The lease token `machine` is issued when it takes the next job.
+fn take_the_job(h: &Harness, machine: &'static str) -> String {
+    use skwad_database::repo::jobs;
+
+    let core = Arc::clone(&h.state().core);
+    on_thread(move || {
+        let mut conn = core.db.conn().unwrap();
+        let job = jobs::claim_next(&mut conn, None, machine).unwrap().expect("a job is waiting");
+        job.token().unwrap().to_string()
+    })
+}
+
+/// The holder goes quiet: its lease lapses and the reaper hands the job back.
+fn let_the_lease_lapse(h: &Harness, job_id: i64) {
+    use skwad_database::repo::jobs;
+    use skwad_database::Db;
+
+    let core = Arc::clone(&h.state().core);
+    on_thread(move || {
+        let mut conn = core.db.conn().unwrap();
+        conn.exec(
+            "UPDATE jobs SET lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = $1",
+            skwad_database::params![job_id],
+        )
+        .unwrap();
+        jobs::reap_expired(&mut conn).unwrap();
+    })
+}
+
+/// What the library holds for the job: its state, when it finished, and how
+/// many faces its media has.
+fn job_and_faces(h: &Harness, job_id: i64, media_id: i64) -> (String, Option<String>, usize) {
+    use skwad_database::repo::{faces, jobs};
+
+    let core = Arc::clone(&h.state().core);
+    on_thread(move || {
+        let mut conn = core.db.conn().unwrap();
+        let job = jobs::get_by_id(&mut conn, job_id).unwrap().unwrap();
+        (job.state, job.finished_at, faces::for_media(&mut conn, media_id).unwrap().len())
+    })
+}
+
+async fn upload_frame(h: &Harness, machine_token: &str, job_id: i64, lease: &str, at: f64, jpeg: &[u8]) -> StatusCode {
+    h.app
+        .clone()
+        .oneshot(machine_request(
+            "POST",
+            &format!("/api/work/{job_id}/artifact?t={at}"),
+            machine_token,
+            Some(lease),
+            Body::from(jpeg.to_vec()),
+        ))
+        .await
+        .unwrap()
+        .status()
+}
+
+async fn deliver_video_result(h: &Harness, machine_token: &str, job_id: i64, lease: &str, at: f64) -> StatusCode {
+    let body = serde_json::json!({
+        "token": lease,
+        "output": {
+            "orientation": null,
+            "faces": [{ "bbox": { "x": 0.1, "y": 0.1, "w": 0.2, "h": 0.3 }, "landmarks": null,
+                        "detectionConfidence": 0.93, "embedding": null, "quality": 0.7, "frameTime": at }],
+            "sampleTimes": [at],
+            "skipped": null,
+            "embedderKey": "model-x",
+            "framesAnalysed": 1
+        }
+    });
+    h.app
+        .clone()
+        .oneshot(machine_request("POST", &format!("/api/work/{job_id}/result"), machine_token, None, Body::from(body.to_string())))
+        .await
+        .unwrap()
+        .status()
+}
+
+fn cached_frame(h: &Harness, at: f64) -> Option<Vec<u8>> {
+    h.state().core.video_frames.read(VIDEO_KEY, at).unwrap()
+}
+
+#[tokio::test]
+async fn a_video_result_keeps_the_review_frames_its_worker_uploaded() {
+    let h = harness();
+    let video = queue_a_video(&h);
+    let lease = take_the_job(&h, "laptop-a");
+
+    assert_eq!(upload_frame(&h, "token-a", video.job_id, &lease, 1.5, FRAME_FROM_A).await, StatusCode::NO_CONTENT);
+    assert_eq!(deliver_video_result(&h, "token-a", video.job_id, &lease, 1.5).await, StatusCode::OK);
+
+    assert_eq!(
+        cached_frame(&h, 1.5).as_deref(),
+        Some(FRAME_FROM_A),
+        "the frame the worker uploaded for the video is in the cache once the result has committed"
+    );
+}
+
+/// Task 14. A worker that lost its lease can neither publish frames nor settle
+/// the job, and the worker that holds it now commits exactly once.
+#[tokio::test]
+async fn a_worker_that_lost_its_lease_publishes_no_frames_and_settles_nothing() {
+    let h = harness();
+    let video = queue_a_video(&h);
+
+    // A holds the lease and uploads a frame. It is kept aside: nothing
+    // reaches the cache until a result commits.
+    let lease_a = take_the_job(&h, "laptop-a");
+    assert_eq!(upload_frame(&h, "token-a", video.job_id, &lease_a, 1.0, FRAME_FROM_A).await, StatusCode::NO_CONTENT);
+    assert_eq!(cached_frame(&h, 1.0), None, "an uploaded frame waits for the result to commit");
+
+    // A goes quiet and B takes the job over.
+    let_the_lease_lapse(&h, video.job_id);
+    let lease_b = take_the_job(&h, "laptop-b");
+
+    // A comes back: its frame, its result and its attempt to settle are all refused.
+    assert_eq!(upload_frame(&h, "token-a", video.job_id, &lease_a, 2.0, FRAME_FROM_A).await, StatusCode::CONFLICT);
+    assert_eq!(deliver_video_result(&h, "token-a", video.job_id, &lease_a, 2.0).await, StatusCode::CONFLICT);
+    assert_eq!(job_and_faces(&h, video.job_id, video.media_id), ("running".to_string(), None, 0));
+    assert_eq!((cached_frame(&h, 1.0), cached_frame(&h, 2.0)), (None, None), "A published nothing");
+
+    // B uploads and commits.
+    assert_eq!(upload_frame(&h, "token-b", video.job_id, &lease_b, 3.0, FRAME_FROM_B).await, StatusCode::NO_CONTENT);
+    assert_eq!(cached_frame(&h, 3.0), None, "B's frame waits too");
+    assert_eq!(deliver_video_result(&h, "token-b", video.job_id, &lease_b, 3.0).await, StatusCode::OK);
+    let (state, finished_at, faces) = job_and_faces(&h, video.job_id, video.media_id);
+    assert_eq!((state.as_str(), faces), ("done", 1));
+    assert!(finished_at.is_some());
+    assert_eq!(cached_frame(&h, 3.0).as_deref(), Some(FRAME_FROM_B), "B's frame is the one in the cache");
+    assert_eq!((cached_frame(&h, 1.0), cached_frame(&h, 2.0)), (None, None), "and none of A's is");
+
+    // B's result delivered again, and A's arriving late: one result, one completion.
+    assert_eq!(deliver_video_result(&h, "token-b", video.job_id, &lease_b, 3.0).await, StatusCode::CONFLICT);
+    assert_eq!(deliver_video_result(&h, "token-a", video.job_id, &lease_a, 1.0).await, StatusCode::CONFLICT);
+    assert_eq!(job_and_faces(&h, video.job_id, video.media_id), (state, finished_at, 1));
+    assert_eq!(cached_frame(&h, 3.0).as_deref(), Some(FRAME_FROM_B));
 }

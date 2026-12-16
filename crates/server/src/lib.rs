@@ -28,6 +28,7 @@ pub mod catalogues;
 pub mod config;
 pub mod confine;
 pub mod error;
+pub mod frames;
 pub mod fsbrowse;
 pub mod guard;
 pub mod health;
