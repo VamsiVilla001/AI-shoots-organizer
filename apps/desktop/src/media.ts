@@ -5,25 +5,20 @@
 
 import { transport, transportReady } from './transport'
 
-let base = 'http://skwadmedia.localhost'
-/** Query the transport needs on every media URL (a token when a cookie cannot travel). */
-let auth = ''
+let reportedBase: string | undefined
 
-/** Called once at startup with `AppInfo.mediaUrlBase`. */
+/** The server path is stable, but the session can change without restarting. */
 export function setMediaBase(urlBase: string) {
-  if (transportReady()) {
-    const resolved = transport().mediaBase(urlBase)
-    base = resolved.base
-    auth = resolved.query
-  } else {
-    base = urlBase
-    auth = ''
-  }
+  reportedBase = urlBase
 }
 
 const withAuth = (path: string, query = '') => {
-  const parts = [query, auth].filter(Boolean)
-  return parts.length ? `${base}${path}?${parts.join('&')}` : `${base}${path}`
+  // Resolve credentials at use time so switching accounts cannot reuse a revoked token.
+  const media = reportedBase !== undefined && transportReady()
+    ? transport().mediaBase(reportedBase)
+    : { base: reportedBase ?? 'http://skwadmedia.localhost', query: '' }
+  const parts = [query, media.query].filter(Boolean)
+  return parts.length ? `${media.base}${path}?${parts.join('&')}` : `${media.base}${path}`
 }
 
 export const thumbUrl = (mediaId: number) => withAuth(`/thumb/${mediaId}`)
