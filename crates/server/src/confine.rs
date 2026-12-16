@@ -52,6 +52,8 @@ pub const READS: &[(&str, &[&str])] = &[
 pub const WRITES: &[(&str, &[&str])] = &[
     ("preview_export", &["destination"]),
     ("start_export", &["destination"]),
+    ("preview_collection_export", &["destination"]),
+    ("start_collection_export", &["destination"]),
     ("publish_skwad", &["destination"]),
 ];
 

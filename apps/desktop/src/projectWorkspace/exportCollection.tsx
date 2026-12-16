@@ -11,10 +11,14 @@ import type { ProjectCollection } from './model'
  * Exporting a collection copies its files to the destination, rather than
  * writing shortcuts back to the originals: the point of exporting a
  * collection is to hand someone a folder they can actually work from, on a
- * drive that may never see the NAS. The Classic Export screen still offers
- * shortcuts for the cases where that is the cheaper answer.
+ * drive that may never see the NAS.
+ *
+ * The server exports every shoot the collection draws on as one job, into
+ * `<destination>/<collection>/<shoot>/…`, so it picks the groups from the
+ * collection's sources and `groupIds` is left empty.
  */
-export const COLLECTION_EXPORT_OPTIONS: Omit<ExportOptions, 'groupIds'> = {
+export const COLLECTION_EXPORT_OPTIONS: ExportOptions = {
+  groupIds: null,
   mode: 'groups',
   delivery: 'copy',
   splitPhotosVideos: true,
@@ -27,15 +31,6 @@ export const COLLECTION_EXPORT_OPTIONS: Omit<ExportOptions, 'groupIds'> = {
   writeManifest: true,
 }
 
-/** The collection's sources gathered per shoot — one export run each. */
-export function runsFor(collection: ProjectCollection) {
-  const byShoot = new Map<number, number[]>()
-  for (const source of collection.sources) {
-    byShoot.set(source.shootId, [...(byShoot.get(source.shootId) ?? []), source.groupId])
-  }
-  return [...byShoot].map(([shootId, groupIds]) => ({ shootId, groupIds }))
-}
-
 export function ExportCollectionDialog({ collection, onClose }: { collection: ProjectCollection; onClose: () => void }) {
   const [destination, setDestination] = useState('')
   const [preview, setPreview] = useState<{ files: number; bytes: number } | null>(null)
@@ -43,24 +38,18 @@ export function ExportCollectionDialog({ collection, onClose }: { collection: Pr
   const [starting, setStarting] = useState(false)
   const setJob = useUi(s => s.setCollectionExport)
   const running = useUi(s => s.collectionExport)
-  const runs = runsFor(collection)
 
   // Previewing needs a destination: the backend refuses one that sits inside
-  // the shoot's own source folder, and that is worth surfacing before the
-  // user commits to a copy.
+  // any of the collection's source folders, and that is worth surfacing
+  // before the user commits to a copy.
   useEffect(() => {
     if (!destination.trim()) { setPreview(null); setError(''); return }
     let cancelled = false
     const timer = setTimeout(async () => {
       try {
-        const previews = await Promise.all(
-          runs.map(run => api.previewExport(run.shootId, destination, { ...COLLECTION_EXPORT_OPTIONS, groupIds: run.groupIds })),
-        )
+        const preview = await api.previewCollectionExport(collection.projectId, collection.id, destination, COLLECTION_EXPORT_OPTIONS)
         if (cancelled) return
-        setPreview({
-          files: previews.reduce((total, item) => total + item.fileCount, 0),
-          bytes: previews.reduce((total, item) => total + item.totalBytes, 0),
-        })
+        setPreview({ files: preview.fileCount, bytes: preview.totalBytes })
         setError('')
       } catch (e) {
         if (!cancelled) { setPreview(null); setError(String(e)) }
@@ -76,9 +65,8 @@ export function ExportCollectionDialog({ collection, onClose }: { collection: Pr
   const start = async () => {
     setStarting(true); setError('')
     try {
-      const run = runs[0]
-      const exportId = await api.startExport(run.shootId, destination, { ...COLLECTION_EXPORT_OPTIONS, groupIds: run.groupIds })
-      setJob({ collectionName: collection.name, destination, runs, index: 0, exportId, stopping: false })
+      const exportId = await api.startCollectionExport(collection.projectId, collection.id, destination, COLLECTION_EXPORT_OPTIONS)
+      setJob({ collectionName: collection.name, destination, exportId, stopping: false })
       onClose()
     } catch (e) {
       setError(String(e)); setStarting(false)
@@ -95,7 +83,7 @@ export function ExportCollectionDialog({ collection, onClose }: { collection: Pr
   }
 
   return <WorkspaceDialog title={`Export "${collection.name}"`} onClose={() => { if (!starting) onClose() }}>
-    <p>Copies this collection's files into a folder at the destination, so they can be used there without the original library. Originals are only read.</p>
+    <p>Copies this collection's files into a "{collection.name}" folder at the destination, with one subfolder per shoot, so they can be used there without the original library. Originals are only read.</p>
     <label className="field">Destination
       <div className="pw-export-destination">
         <input value={destination} disabled={starting} onChange={e => setDestination(e.target.value)} placeholder="e.g. D:\Handover\Team Entry" />

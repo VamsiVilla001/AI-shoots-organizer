@@ -365,6 +365,11 @@ export const startExport = (shootId: number, destination: string, options: Expor
   call<number>('start_export', { shootId, destination, options })
 export const cancelExport = (shootId: number) => call<void>('cancel_export', { shootId })
 export const listExports = (shootId: number) => call<ExportRecord[]>('list_exports', { shootId })
+export const previewCollectionExport = (projectId: string, collectionId: string, destination: string, options: ExportOptions) =>
+  call<ExportPreview>('preview_collection_export', { projectId, collectionId, destination, options })
+export const startCollectionExport = (projectId: string, collectionId: string, destination: string, options: ExportOptions) =>
+  call<number>('start_collection_export', { projectId, collectionId, destination, options })
+export const cancelCollectionExport = (exportId: number) => call<boolean>('cancel_collection_export', { exportId })
 
 // --- premiere ----------------------------------------------------------------
 // Queues a job for the Premiere Pro UXP panel's next poll (apps/premiere-panel) —

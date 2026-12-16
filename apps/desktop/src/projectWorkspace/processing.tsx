@@ -51,6 +51,8 @@ export function Processing({ projects, save, onPublished }: { projects: Project[
   const queryClient = useQueryClient()
   const pushNotice = useUi(state => state.pushNotice)
   const shoots = useQuery({ queryKey: ['shoots'], queryFn: api.listShoots })
+  const session = useQuery({ queryKey: ['catalogueSession'], queryFn: api.catalogueSessionStatus })
+  const isAdmin = session.data?.isAdmin === true
   const activeJobs = (shoots.data ?? []).filter(shoot => shoot.status !== 'completed')
   const processedJobs = (shoots.data ?? []).filter(shoot => shoot.status === 'completed')
   const screen = useUi(s => s.screen)
@@ -87,6 +89,22 @@ export function Processing({ projects, save, onPublished }: { projects: Project[
       await api.deleteShootIndex(shoot.id)
       await refreshSources()
       pushNotice({ level: 'success', message: `${shoot.name} was removed. Original files were not touched.` })
+    } catch (error) {
+      pushNotice({ level: 'error', message: String(error) })
+    } finally {
+      setBusySourceId(null)
+    }
+  }
+  // Administrators only (the server refuses everyone else): removes the index
+  // like "Remove indexed data" and also deletes the generated thumbnails and
+  // previews no other collection uses, to free disk space.
+  const clearScannedSource = async (shoot: ShootSummary) => {
+    if (!window.confirm(`Clear scanned data for “${shoot.name}”?\n\nIts index, analysis, and the thumbnails and previews no other collection uses will be removed. Original photos and videos are not touched.`)) return
+    setBusySourceId(shoot.id)
+    try {
+      await api.clearSelectedScannedData([shoot.id])
+      await refreshSources()
+      pushNotice({ level: 'success', message: `Cleared scanned data for ${shoot.name}. Original files were not touched.` })
     } catch (error) {
       pushNotice({ level: 'error', message: String(error) })
     } finally {
@@ -141,7 +159,7 @@ export function Processing({ projects, save, onPublished }: { projects: Project[
       {autoTagSource === null ? <><p className="pw-help">Choose a processed media collection to review people and groups found automatically by SKWAD, and tag each group with values from the taxonomy.</p><div className="pw-card-grid">{processedJobs.map(shoot => <ImportCollectionCard key={shoot.id} shoot={shoot} onOpen={() => { useUi.getState().openShoot(shoot.id, 'albums'); setAutoTagSource(shoot.id); setReviewingAutoTags(false) }} onActions={event => openSourceMenu(shoot, event)} />)}</div>{!shoots.isPending && processedJobs.length === 0 && <div className="empty-state pw-empty"><h2>No media ready for auto tagging</h2><p>Finish processing an import first. It will appear here when analysis is complete.</p></div>}</> : <><nav className="pw-breadcrumb" aria-label="Breadcrumb"><button onClick={() => { setAutoTagSource(null); setReviewingAutoTags(false) }}>Auto tags</button><span>/</span><span aria-current="page">{shoots.data?.find(shoot => shoot.id === autoTagSource)?.name ?? 'Media collection'}</span></nav><div className="pw-toolbar"><p className="pw-help">Review recognised people, name unknown groups, tag each group, and add any automatic album directly to a project collection. Tags on this collection's groups are separate from every other collection's.</p><button onClick={() => { useUi.getState().openShoot(autoTagSource, 'review'); setReviewingAutoTags(current => !current) }}>{reviewingAutoTags ? 'Back to auto tags' : 'Review face matches'}</button></div><div className="pw-existing">{reviewingAutoTags ? <ReviewScreen /> : <AlbumsScreen withTags onAddToCollection={album => void collectAlbum(album)} />}</div></>}
     </>}
     {tab === 'pre-process' && <PreProcess onCollect={setSelected} onAddToExisting={setAddingToExisting} />}
-    {sourceMenu && menuSource && <SourceContextMenu shoot={menuSource} x={sourceMenu.x} y={sourceMenu.y} busy={busySourceId === menuSource.id} onClose={() => setSourceMenu(null)} onOpen={() => { setSource(menuSource.id); setTab('library'); setTool(null) }} onReprocess={() => void reprocessSource(menuSource)} onRename={() => setRenamingSource(menuSource)} onShowFolder={() => void api.openPath(menuSource.sourcePath).catch(error => pushNotice({ level: 'error', message: String(error) }))} onRemove={() => void removeSource(menuSource)} />}
+    {sourceMenu && menuSource && <SourceContextMenu shoot={menuSource} x={sourceMenu.x} y={sourceMenu.y} busy={busySourceId === menuSource.id} onClose={() => setSourceMenu(null)} onOpen={() => { setSource(menuSource.id); setTab('library'); setTool(null) }} onReprocess={() => void reprocessSource(menuSource)} onRename={() => setRenamingSource(menuSource)} onShowFolder={() => void api.openPath(menuSource.sourcePath).catch(error => pushNotice({ level: 'error', message: String(error) }))} onRemove={() => void removeSource(menuSource)} onClearScanned={isAdmin ? () => void clearScannedSource(menuSource) : undefined} />}
     {renamingSource && <RenameSourceDialog shoot={renamingSource} onClose={() => setRenamingSource(null)} onSave={async name => { setBusySourceId(renamingSource.id); try { await api.renameShoot(renamingSource.id, name); await refreshSources(); setRenamingSource(null); pushNotice({ level: 'success', message: `Renamed to ${name}.` }) } catch (error) { pushNotice({ level: 'error', message: String(error) }) } finally { setBusySourceId(null) } }} busy={busySourceId === renamingSource.id} />}
     {importingCard && <WorkspaceDialog title="Add media from a camera card" onClose={() => setImportingCard(false)}><CardImport onClose={() => setImportingCard(false)} onCreated={() => { setSource(null); setTab('library'); setImportingCard(false) }} /></WorkspaceDialog>}
     {importing && <ImportMedia onClose={() => setImporting(false)} onCreated={() => { setSource(null); setTab('library'); setImporting(false) }} />}
@@ -201,10 +219,10 @@ function ImportCollectionCard({ shoot, onOpen, onActions }: { shoot: ShootSummar
   </article>
 }
 
-function SourceContextMenu({ shoot, x, y, busy, onClose, onOpen, onReprocess, onRename, onShowFolder, onRemove }: { shoot: ShootSummary; x: number; y: number; busy: boolean; onClose: () => void; onOpen: () => void; onReprocess: () => void; onRename: () => void; onShowFolder: () => void; onRemove: () => void }) {
+function SourceContextMenu({ shoot, x, y, busy, onClose, onOpen, onReprocess, onRename, onShowFolder, onRemove, onClearScanned }: { shoot: ShootSummary; x: number; y: number; busy: boolean; onClose: () => void; onOpen: () => void; onReprocess: () => void; onRename: () => void; onShowFolder: () => void; onRemove: () => void; onClearScanned?: () => void }) {
   useEffect(() => { const close = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose() }; document.addEventListener('keydown', close); return () => document.removeEventListener('keydown', close) }, [onClose])
   const run = (action: () => void) => { onClose(); action() }
-  return <div className="pw-context-layer" onClick={onClose} onContextMenu={event => { event.preventDefault(); onClose() }}><div className="pw-context-menu" role="menu" aria-label={`${shoot.name} media collection actions`} style={{ left: Math.min(x, window.innerWidth - 230), top: Math.min(y, window.innerHeight - 280) }} onClick={event => event.stopPropagation()}><strong>Media collection actions</strong><button autoFocus role="menuitem" onClick={() => run(onOpen)}>Open media</button><button role="menuitem" disabled={busy} onClick={() => run(onReprocess)}>Re-process data</button><button role="menuitem" disabled={busy} onClick={() => run(onRename)}>Rename</button><button role="menuitem" onClick={() => run(onShowFolder)}>Show source folder</button><button role="menuitem" className="danger" disabled={busy} onClick={() => run(onRemove)}>Remove indexed data</button></div></div>
+  return <div className="pw-context-layer" onClick={onClose} onContextMenu={event => { event.preventDefault(); onClose() }}><div className="pw-context-menu" role="menu" aria-label={`${shoot.name} media collection actions`} style={{ left: Math.min(x, window.innerWidth - 230), top: Math.min(y, window.innerHeight - 280) }} onClick={event => event.stopPropagation()}><strong>Media collection actions</strong><button autoFocus role="menuitem" onClick={() => run(onOpen)}>Open media</button><button role="menuitem" disabled={busy} onClick={() => run(onReprocess)}>Re-process data</button><button role="menuitem" disabled={busy} onClick={() => run(onRename)}>Rename</button><button role="menuitem" onClick={() => run(onShowFolder)}>Show source folder</button><button role="menuitem" className="danger" disabled={busy} onClick={() => run(onRemove)}>Remove indexed data</button>{onClearScanned && <button role="menuitem" className="danger" disabled={busy} onClick={() => run(onClearScanned)}>Clear scanned data</button>}</div></div>
 }
 
 function RenameSourceDialog({ shoot, busy, onClose, onSave }: { shoot: ShootSummary; busy: boolean; onClose: () => void; onSave: (name: string) => Promise<void> }) {

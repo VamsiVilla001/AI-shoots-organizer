@@ -2,13 +2,12 @@ import { useEffect } from 'react'
 import * as api from '../api'
 import { formatBytes, formatCount } from '../media'
 import { useUi } from '../store'
-import { COLLECTION_EXPORT_OPTIONS } from './exportCollection'
 
 /**
- * The corner card for a collection export running in the background, and the
- * only thing driving it forward: a collection drawing on more than one shoot
- * needs one export run per shoot, and this is mounted app-wide so that
- * sequencing survives the dialog closing and the user navigating away.
+ * The corner card for a collection export running in the background. The
+ * server runs the whole collection as one job; this is mounted app-wide so
+ * its progress and outcome stay visible after the dialog closes and the user
+ * navigates away.
  */
 export function ExportProgressCard() {
   const job = useUi(s => s.collectionExport)
@@ -32,24 +31,8 @@ export function ExportProgressCard() {
       setJob(null)
       return
     }
-
-    const next = job.index + 1
-    if (next >= job.runs.length) {
-      pushNotice({ level: 'success', message: `Exported "${job.collectionName}" to ${job.destination}.` })
-      setJob(null)
-      return
-    }
-
-    void (async () => {
-      try {
-        const run = job.runs[next]
-        const exportId = await api.startExport(run.shootId, job.destination, { ...COLLECTION_EXPORT_OPTIONS, groupIds: run.groupIds })
-        setJob({ ...job, index: next, exportId })
-      } catch (e) {
-        pushNotice({ level: 'error', message: `Export of "${job.collectionName}" failed: ${String(e)}` })
-        setJob(null)
-      }
-    })()
+    pushNotice({ level: 'success', message: `Exported "${job.collectionName}" to ${job.destination}.` })
+    setJob(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [progress, job])
 
@@ -71,7 +54,7 @@ export function ExportProgressCard() {
           disabled={job.stopping}
           onClick={() => {
             setJob({ ...job, stopping: true })
-            void api.cancelExport(job.runs[job.index].shootId)
+            void api.cancelCollectionExport(job.exportId)
           }}
         >
           {job.stopping ? 'Stopping…' : 'Stop'}
@@ -79,7 +62,7 @@ export function ExportProgressCard() {
       </div>
       <div className="progress-bar"><div style={{ width: `${percent}%` }} /></div>
       <div className="export-card-meta">
-        <span>{formatCount(done)} / {formatCount(total)} files{job.runs.length > 1 ? ` · part ${job.index + 1} of ${job.runs.length}` : ''}</span>
+        <span>{formatCount(done)} / {formatCount(total)} files</span>
         <span>{formatBytes(current?.bytesDone ?? 0)}</span>
       </div>
     </div>

@@ -334,6 +334,9 @@ macro_rules! command_registry {
             preview_export(shoot_id: i64, destination: String, options: ExportOptions) -> ExportPreview = $crate::api::commands::preview_export;
             start_export(shoot_id: i64, destination: String, options: ExportOptions) -> i64 = $crate::api::commands::start_export;
             cancel_export(shoot_id: i64) -> () = $crate::api::commands::cancel_export;
+            preview_collection_export(project_id: String, collection_id: String, destination: String, options: ExportOptions) -> ExportPreview = $crate::api::commands::preview_collection_export;
+            start_collection_export(project_id: String, collection_id: String, destination: String, options: ExportOptions) -> i64 = $crate::api::commands::start_collection_export;
+            cancel_collection_export(export_id: i64) -> bool = $crate::api::commands::cancel_collection_export;
             list_exports(shoot_id: i64) -> Vec<ExportRecord> = $crate::api::commands::list_exports;
             // --- premiere ------------------------------------------------
             send_media_to_premiere(media_ids: Vec<i64>, label: Option<String>) -> () = $crate::api::commands::send_media_to_premiere;

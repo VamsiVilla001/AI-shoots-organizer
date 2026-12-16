@@ -14,7 +14,7 @@ import { Processing } from './processing'
 import { useProjects } from './model'
 import './workspace.css'
 
-export function ProjectWorkspace({ accountId, onClassic }: { accountId: string; onClassic: () => void }) {
+export function ProjectWorkspace({ accountId }: { accountId: string }) {
   const [tab, setTab] = useState<'collections' | 'processing' | 'admin' | 'settings' | 'profile'>('collections')
   const [settingsTab, setSettingsTab] = useState('general')
   const [projectId, setProjectId] = useState<string | null>(null)
@@ -39,7 +39,6 @@ export function ProjectWorkspace({ accountId, onClassic }: { accountId: string; 
         <button aria-current={tab === 'settings' ? 'page' : undefined} onClick={() => setTab('settings')}><span className="nav-label"><Icon name="settings" /><span>Settings</span></span></button>
       </nav>
       <div className="pw-sidebar-bottom">
-        <div className="pw-mode"><span>Project workspace</span><button onClick={onClassic}>Switch to Classic</button></div>
         <div className="pw-mode"><span>Appearance</span><ThemeToggle /></div>
         <button className="pw-profile" aria-current={tab === 'profile' ? 'page' : undefined} onClick={() => setTab('profile')}><Icon name="profile" /><span className="pw-profile-text"><strong>{profile.data?.displayName || 'Your workspace'}</strong><span>{profile.data?.organisation || 'Local library'}</span></span></button>
       </div>

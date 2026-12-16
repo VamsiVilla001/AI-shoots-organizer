@@ -2018,6 +2018,63 @@ pub fn cancel_export(ctx: &Ctx, shoot_id: i64) -> Result<()> {
     Ok(())
 }
 
+/// A collection of a project the caller can see. Anyone else is told it was
+/// not found, whether or not it exists.
+fn visible_collection(ctx: &Ctx, project_id: &str, collection_id: &str) -> Result<ProjectCollection> {
+    let (account_id, email, organisation) = crate::api::catalogue::current_project_identity(ctx)?;
+    let mut conn = ctx.state.db.conn()?;
+    projects::get(&mut conn, project_id, &account_id, &email, organisation.as_deref())?
+        .and_then(|project| project.collections.into_iter().find(|c| c.id == collection_id))
+        .ok_or_else(|| err("that collection was not found"))
+}
+
+/// What exporting a collection across its shoots would write.
+pub fn preview_collection_export(
+    ctx: &Ctx,
+    project_id: String,
+    collection_id: String,
+    destination: String,
+    options: ExportOptions,
+) -> Result<ExportPreview> {
+    let collection = visible_collection(ctx, &project_id, &collection_id)?;
+    let (_, plan) = crate::export::preview_collection(
+        &ctx.state.db,
+        &collection.name,
+        &collection.sources,
+        std::path::Path::new(&destination),
+        &options,
+    )?;
+    Ok(ExportPreview {
+        file_count: plan.len(),
+        total_bytes: plan.total_bytes(),
+        folders: plan.folders.clone(),
+    })
+}
+
+/// Exports a collection across its shoots as one job; returns its export id.
+pub fn start_collection_export(
+    ctx: &Ctx,
+    project_id: String,
+    collection_id: String,
+    destination: String,
+    options: ExportOptions,
+) -> Result<i64> {
+    let collection = visible_collection(ctx, &project_id, &collection_id)?;
+    Ok(crate::export::start_collection(
+        Arc::clone(&ctx.sink),
+        Arc::clone(&ctx.state),
+        &collection.name,
+        &collection.sources,
+        PathBuf::from(destination),
+        options,
+    )?)
+}
+
+/// Stops a running collection export. False when none has that id.
+pub fn cancel_collection_export(ctx: &Ctx, export_id: i64) -> Result<bool> {
+    Ok(ctx.state.cancel_export_job(export_id))
+}
+
 pub fn list_exports(ctx: &Ctx, shoot_id: i64) -> Result<Vec<ExportRecord>> {
     let mut conn = ctx.state.db.conn()?;
     Ok(exports::list(&mut conn, shoot_id, 20)?)

@@ -82,6 +82,9 @@ pub struct AppState {
 
     /// Per-shoot cancellation flags, checked inside long-running stages.
     cancellations: Mutex<HashMap<i64, Arc<AtomicBool>>>,
+    /// Cancellation flags of exports that span shoots, by export id. Kept
+    /// apart from the per-shoot flags so stopping one never pauses a shoot.
+    export_cancellations: Mutex<HashMap<i64, Arc<AtomicBool>>>,
     /// Why a shoot's queue is stalled (missing FFmpeg, missing models), kept
     /// only in memory: a blockage is a fact about this run, not about the
     /// stored job. Entries age out on their own once work resumes.
@@ -146,6 +149,7 @@ impl AppState {
             settings_version: AtomicU64::new(1),
             library_version: AtomicU64::new(1),
             cancellations: Mutex::new(HashMap::new()),
+            export_cancellations: Mutex::new(HashMap::new()),
             blockages: Mutex::new(HashMap::new()),
             paused: AtomicBool::new(false),
             enforce_password_change: AtomicBool::new(false),
@@ -312,6 +316,35 @@ impl AppState {
         for flag in self.cancellations.lock().values() {
             flag.store(true, Ordering::Relaxed);
         }
+        for flag in self.export_cancellations.lock().values() {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// The cancellation flag of a running cross-shoot export, created when it starts.
+    pub fn export_cancellation(&self, export_id: i64) -> Arc<AtomicBool> {
+        Arc::clone(
+            self.export_cancellations
+                .lock()
+                .entry(export_id)
+                .or_insert_with(|| Arc::new(AtomicBool::new(false))),
+        )
+    }
+
+    /// Stops a running cross-shoot export. False when none has that id.
+    pub fn cancel_export_job(&self, export_id: i64) -> bool {
+        match self.export_cancellations.lock().get(&export_id) {
+            Some(flag) => {
+                flag.store(true, Ordering::Relaxed);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Drops a finished cross-shoot export's flag.
+    pub fn forget_export_job(&self, export_id: i64) {
+        self.export_cancellations.lock().remove(&export_id);
     }
 
     /// Returns the cancellation flag for a shoot, creating it if needed.

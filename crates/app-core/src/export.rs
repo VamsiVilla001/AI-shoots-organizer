@@ -1,7 +1,9 @@
 //! Turning the app's groups — the editor's own, or the AI albums — into
 //! folders on disk (§11, §34).
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use skwad_database::models::{AlbumType, ExportStatus, ProjectCollectionSource};
@@ -43,19 +45,24 @@ fn collect_files(conn: &mut dyn skwad_database::Db, media_ids: &[i64]) -> Result
         let Some(item) = media_repo::get_by_id(conn, *media_id)? else {
             continue;
         };
-        let path = PathBuf::from(&item.path);
-        if !path.is_file() {
-            tracing::warn!(file = %item.path, "skipping a file that is no longer on disk");
-            continue;
-        }
-        files.push(SourceFile {
-            path,
-            filename: item.filename,
-            is_video: item.media_type == "video",
-            size: item.file_size.max(0) as u64,
-        });
+        files.extend(source_file(item));
     }
     Ok(files)
+}
+
+/// The file an export reads for one media row, unless it has left the disk.
+fn source_file(item: skwad_database::models::Media) -> Option<SourceFile> {
+    let path = PathBuf::from(&item.path);
+    if !path.is_file() {
+        tracing::warn!(file = %item.path, "skipping a file that is no longer on disk");
+        return None;
+    }
+    Some(SourceFile {
+        path,
+        filename: item.filename,
+        is_video: item.media_type == "video",
+        size: item.file_size.max(0) as u64,
+    })
 }
 
 /// Resolves a Collection's `{shoot, group}` sources to files on disk — the
@@ -149,6 +156,114 @@ fn build_from_albums(
     Ok(groups)
 }
 
+/// Plans a collection export across shoots: under `<destination>/<collection>`,
+/// one folder per shoot, named after the shoot, and every file under its own
+/// name. A file that sits in more than one of the collection's groups is
+/// written once. Returns the collection's folder and the plan inside it.
+pub fn preview_collection(
+    db: &skwad_database::Database,
+    collection_name: &str,
+    sources: &[ProjectCollectionSource],
+    destination: &Path,
+    options: &ExportOptions,
+) -> Result<(PathBuf, ExportPlan)> {
+    let mut conn = db.conn()?;
+    let mut seen = HashSet::new();
+    // Shoots in the order the collection first reaches them, each with its files.
+    let mut by_shoot: Vec<(i64, Vec<SourceFile>)> = Vec::new();
+    for source in sources {
+        for media_id in groups_repo::media_ids(&mut conn, source.group_id, None)? {
+            if !seen.insert(media_id) {
+                continue;
+            }
+            let Some(item) = media_repo::get_by_id(&mut conn, media_id)? else {
+                continue;
+            };
+            let shoot_id = item.shoot_id;
+            let Some(file) = source_file(item) else {
+                continue;
+            };
+            match by_shoot.iter_mut().find(|(id, _)| *id == shoot_id) {
+                Some((_, files)) => files.push(file),
+                None => by_shoot.push((shoot_id, vec![file])),
+            }
+        }
+    }
+
+    let mut shoot_ids: Vec<i64> = sources.iter().map(|s| s.shoot_id).collect();
+    shoot_ids.extend(by_shoot.iter().map(|(id, _)| *id));
+    shoot_ids.sort_unstable();
+    shoot_ids.dedup();
+    let mut source_roots = Vec::new();
+    let mut names = std::collections::HashMap::new();
+    for shoot_id in shoot_ids {
+        if let Some(shoot) = shoots::get_by_id(&mut conn, shoot_id)? {
+            source_roots.push(PathBuf::from(&shoot.source_path));
+            names.insert(shoot_id, shoot.name);
+        }
+    }
+
+    // The same check single-shoot export makes. The collection's folder is
+    // one sanitised name inside `destination`, so checking `destination` covers it.
+    skwad_export_engine::validate_destination(destination, &source_roots)?;
+    let target = destination.join(skwad_export_engine::sanitise_component(collection_name));
+
+    // Two shoots with the same name still get a folder each.
+    let mut taken = HashSet::new();
+    let groups: Vec<ExportGroup> = by_shoot
+        .into_iter()
+        .map(|(shoot_id, files)| {
+            let name = names.get(&shoot_id).map(String::as_str).unwrap_or("Shoot");
+            ExportGroup {
+                name: skwad_export_engine::deduplicate(&skwad_export_engine::sanitise_component(name), &mut taken),
+                files,
+            }
+        })
+        .collect();
+    Ok((target, skwad_export_engine::plan(&groups, options)))
+}
+
+/// Starts a collection export as one job with one record, on a background
+/// thread, and returns the record's id. The record is kept against the
+/// collection's first shoot, since a record names one shoot; stopping it goes
+/// by the export's own id ([`AppState::cancel_export_job`]), never that shoot.
+pub fn start_collection(
+    sink: Arc<dyn ProgressSink>,
+    state: Arc<AppState>,
+    collection_name: &str,
+    sources: &[ProjectCollectionSource],
+    destination: PathBuf,
+    options: ExportOptions,
+) -> Result<i64> {
+    let (target, plan) = preview_collection(&state.db, collection_name, sources, &destination, &options)?;
+    if plan.is_empty() {
+        return Err(ExportRunError::Other(
+            "nothing to export — the collection's groups are empty or their files are missing.".into(),
+        ));
+    }
+    let record_shoot = sources[0].shoot_id;
+    let export_id = {
+        let mut conn = state.db.conn()?;
+        let id = exports::create(
+            &mut conn,
+            record_shoot,
+            &target.display().to_string(),
+            &serde_json::to_string(&options).unwrap_or_default(),
+        )?;
+        exports::set_total(&mut conn, id, plan.len() as i64)?;
+        id
+    };
+    let cancel = state.export_cancellation(export_id);
+    std::thread::Builder::new()
+        .name("skwad-export".into())
+        .spawn(move || {
+            run(sink, Arc::clone(&state), export_id, record_shoot, target, plan, options, cancel);
+            state.forget_export_job(export_id);
+        })
+        .map_err(|e| ExportRunError::Other(format!("could not start the export thread: {e}")))?;
+    Ok(export_id)
+}
+
 /// Builds the plan without writing anything, so the UI can preview the result.
 pub fn preview(
     db: &skwad_database::Database,
@@ -199,14 +314,19 @@ pub fn start(
         id
     };
 
+    let cancel = state.cancellation(shoot_id);
+    // An export is a fresh intent: clear any cancellation left over from an
+    // earlier run so it does not stop immediately.
+    cancel.store(false, Ordering::Relaxed);
     std::thread::Builder::new()
         .name("skwad-export".into())
-        .spawn(move || run(sink, state, export_id, shoot_id, destination, plan, options))
+        .spawn(move || run(sink, state, export_id, shoot_id, destination, plan, options, cancel))
         .map_err(|e| ExportRunError::Other(format!("could not start the export thread: {e}")))?;
 
     Ok(export_id)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run(
     app: Arc<dyn ProgressSink>,
     state: Arc<AppState>,
@@ -215,12 +335,9 @@ fn run(
     destination: PathBuf,
     plan: ExportPlan,
     options: ExportOptions,
+    cancel: Arc<AtomicBool>,
 ) {
     let total = plan.len();
-    let cancel = state.cancellation(shoot_id);
-    // An export is a fresh intent: clear any cancellation left over from an
-    // earlier run so it does not stop immediately.
-    cancel.store(false, std::sync::atomic::Ordering::Relaxed);
 
     let progress_app = Arc::clone(&app);
     let progress_state = Arc::clone(&state);
@@ -228,7 +345,7 @@ fn run(
         &plan,
         &destination,
         &options,
-        || !cancel.load(std::sync::atomic::Ordering::Relaxed),
+        || !cancel.load(Ordering::Relaxed),
         move |progress| {
             if let Ok(mut conn) = progress_state.db.conn() {
                 let _ = exports::set_progress(
@@ -656,6 +773,133 @@ mod tests {
         );
         // The player folders are still there — the two axes coexist.
         assert!(groups.iter().any(|g| g.name == "Jonathan"));
+    }
+
+    /// A shoot called `name` with its photos in `dir`, all in one group.
+    /// Returns the group as a collection source, and the photos' ids.
+    fn shoot_with_group(
+        db: &Database,
+        dir: &Path,
+        name: &str,
+        group: &str,
+        photos: &[(&str, &str)],
+    ) -> (ProjectCollectionSource, Vec<i64>) {
+        std::fs::create_dir_all(dir).unwrap();
+        let mut conn = db.conn().unwrap();
+        let shoot = shoots::create(&mut conn, name, &dir.display().to_string()).unwrap();
+        let mut ids = Vec::new();
+        for (file, bytes) in photos {
+            let path = dir.join(file);
+            std::fs::write(&path, bytes).unwrap();
+            ids.push(
+                media_repo::upsert(
+                    &mut conn,
+                    &NewMedia {
+                        shoot_id: shoot.id,
+                        path: path.display().to_string(),
+                        filename: file.to_string(),
+                        media_type: MediaType::Photo,
+                        extension: "jpg".into(),
+                        file_size: bytes.len() as i64,
+                        content_key: path.display().to_string(),
+                        captured_at: None,
+                        normalized_relative_path: None,
+                    },
+                )
+                .unwrap(),
+            );
+        }
+        let group = groups_repo::get_or_create(&mut conn, shoot.id, group, None).unwrap();
+        groups_repo::add_media(&mut conn, group.id, &ids).unwrap();
+        (
+            ProjectCollectionSource {
+                shoot_id: shoot.id,
+                group_id: group.id,
+            },
+            ids,
+        )
+    }
+
+    fn copies() -> ExportOptions {
+        ExportOptions {
+            delivery: skwad_export_engine::ExportDelivery::Copy,
+            ..Default::default()
+        }
+    }
+
+    /// Cameras restart at IMG_0001, so one player's photos from two shoots
+    /// often share names. Each shoot gets its own folder and every file keeps
+    /// its own name and bytes.
+    #[test]
+    fn a_collection_keeps_each_shoots_files_in_its_own_folder_under_their_own_names() {
+        let scratch = Scratch::new("collection-shoots");
+        let db = Database::open_test().unwrap();
+        let (day1, day1_ids) = shoot_with_group(
+            &db,
+            &scratch.path().join("day1"),
+            "Day 1",
+            "Jonathan",
+            &[("IMG_0001.jpg", "day one, first"), ("IMG_0002.jpg", "day one, second")],
+        );
+        let (day2, _) = shoot_with_group(
+            &db,
+            &scratch.path().join("day2"),
+            "Day 2",
+            "Jonathan",
+            &[("IMG_0001.jpg", "day two, first")],
+        );
+        // The collection also takes a second group of day 1 holding a photo it already has.
+        let highlights = {
+            let mut conn = db.conn().unwrap();
+            let group = groups_repo::get_or_create(&mut conn, day1.shoot_id, "Highlights", None).unwrap();
+            groups_repo::add_media(&mut conn, group.id, &day1_ids[..1]).unwrap();
+            ProjectCollectionSource {
+                shoot_id: day1.shoot_id,
+                group_id: group.id,
+            }
+        };
+
+        let out = scratch.path().join("out");
+        let (target, plan) = preview_collection(&db, "Jonathan", &[day1, highlights, day2], &out, &copies()).unwrap();
+        assert_eq!(target, out.join("Jonathan"));
+        assert_eq!(plan.len(), 3, "a photo in two of the collection's groups is exported once");
+        skwad_export_engine::execute(&plan, &target, &copies(), || true, |_| {}).unwrap();
+        for (path, bytes) in [
+            ("Day 1/Photos/IMG_0001.jpg", "day one, first"),
+            ("Day 1/Photos/IMG_0002.jpg", "day one, second"),
+            ("Day 2/Photos/IMG_0001.jpg", "day two, first"),
+        ] {
+            assert_eq!(std::fs::read_to_string(target.join(path)).unwrap(), bytes, "{path}");
+        }
+    }
+
+    #[test]
+    fn two_shoots_with_the_same_name_get_separate_folders() {
+        let scratch = Scratch::new("collection-same-name");
+        let db = Database::open_test().unwrap();
+        let (first, _) = shoot_with_group(&db, &scratch.path().join("a"), "Finals", "Mavi", &[("IMG_0001.jpg", "first finals")]);
+        let (second, _) = shoot_with_group(&db, &scratch.path().join("b"), "Finals", "Mavi", &[("IMG_0001.jpg", "second finals")]);
+
+        let (target, plan) = preview_collection(&db, "Mavi", &[first, second], &scratch.path().join("out"), &copies()).unwrap();
+        skwad_export_engine::execute(&plan, &target, &copies(), || true, |_| {}).unwrap();
+        assert_eq!(std::fs::read_to_string(target.join("Finals/Photos/IMG_0001.jpg")).unwrap(), "first finals");
+        assert_eq!(std::fs::read_to_string(target.join("Finals (2)/Photos/IMG_0001.jpg")).unwrap(), "second finals");
+    }
+
+    #[test]
+    fn a_collection_is_not_exported_into_any_of_its_shoots_folders() {
+        let scratch = Scratch::new("collection-inside");
+        let db = Database::open_test().unwrap();
+        let (first, _) = shoot_with_group(&db, &scratch.path().join("a"), "Day 1", "Mavi", &[("IMG_0001.jpg", "one")]);
+        let (second, _) = shoot_with_group(&db, &scratch.path().join("b"), "Day 2", "Mavi", &[("IMG_0001.jpg", "two")]);
+
+        let inside_second = scratch.path().join("b").join("export");
+        std::fs::create_dir_all(&inside_second).unwrap();
+        let result = preview_collection(&db, "Mavi", &[first, second], &inside_second, &copies());
+        assert!(matches!(
+            result,
+            Err(ExportRunError::Engine(skwad_export_engine::ExportError::DestinationInsideSource))
+        ));
     }
 
     #[test]

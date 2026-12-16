@@ -1581,3 +1581,115 @@ async fn a_shoot_put_in_a_project_by_one_editor_is_seen_by_another_client_and_gu
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(shoot_ids_in(&h, &a, "bgms-2026").await, Some(vec![]));
 }
+
+// --- task 10: one player across several shoots, in one export -------------------
+
+/// One shoot in `folder` with one photo, sorted into a group called `group`.
+/// Returns `(shoot_id, group_id)`.
+fn shoot_with_one_photo(h: &Harness, name: &str, folder: std::path::PathBuf, group: &str, bytes: &'static [u8]) -> (i64, i64) {
+    use skwad_database::models::{MediaType, NewMedia};
+    use skwad_database::repo::{groups, media, shoots};
+    let core = Arc::clone(&h.state().core);
+    let (name, group) = (name.to_string(), group.to_string());
+    on_thread(move || {
+        std::fs::create_dir_all(&folder).unwrap();
+        let photo = folder.join("IMG_0001.jpg");
+        std::fs::write(&photo, bytes).unwrap();
+        let mut conn = core.db.conn().unwrap();
+        let shoot = shoots::create(&mut conn, &name, &folder.display().to_string()).unwrap();
+        let file = media::upsert(
+            &mut conn,
+            &NewMedia {
+                shoot_id: shoot.id,
+                path: photo.display().to_string(),
+                filename: "IMG_0001.jpg".into(),
+                media_type: MediaType::Photo,
+                extension: "jpg".into(),
+                file_size: bytes.len() as i64,
+                content_key: photo.display().to_string(),
+                captured_at: None,
+                normalized_relative_path: None,
+            },
+        )
+        .unwrap();
+        let group = groups::get_or_create(&mut conn, shoot.id, &group, None).unwrap();
+        groups::add_media(&mut conn, group.id, &[file]).unwrap();
+        (shoot.id, group.id)
+    })
+}
+
+/// The release check for task 10's export: an editor exports one player's
+/// collection, sourced from the same player's group in two shoots whose
+/// photos share a file name, in one action. Each shoot gets a folder, both
+/// photos arrive with their original bytes, someone outside the project is
+/// refused, and the destination must be inside an output root.
+#[tokio::test]
+async fn one_players_collection_exports_from_every_shoot_in_one_job() {
+    use skwad_app_core::api::UserRole;
+    let h = harness_with(|config, dir| {
+        for folder in ["shoots", "exports"] {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+        }
+        config.media_roots = vec![dir.join("shoots")];
+        config.output_roots = vec![dir.join("exports")];
+    });
+    add_user(&h, "editor@example.com", "correct horse battery", UserRole::Member);
+    add_user(&h, "stranger@example.com", "yet another one", UserRole::Member);
+    let editor = token_for(&h, "editor@example.com", "correct horse battery").await;
+    let stranger = token_for(&h, "stranger@example.com", "yet another one").await;
+
+    let shoots_root = h.media_root().join("shoots");
+    let (day1, group1) = shoot_with_one_photo(&h, "Day 1", shoots_root.join("day-1"), "Jonathan", b"day one photo");
+    let (day2, group2) = shoot_with_one_photo(&h, "Day 2", shoots_root.join("day-2"), "Jonathan", b"day two photo");
+    let mut project = bgms_project();
+    project["collections"] = serde_json::json!([{
+        "id": "jonathan", "projectId": "bgms-2026", "parentId": null, "name": "Jonathan", "notes": null, "sortOrder": 0,
+        "sources": [{ "shootId": day1, "groupId": group1 }, { "shootId": day2, "groupId": group2 }],
+        "createdAt": "", "updatedAt": ""
+    }]);
+    let (status, body) = call(&h, "save_project", serde_json::json!({ "project": project }), &editor).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let destination = h.media_root().join("exports").join("for-the-editor");
+    let mut options = export_options();
+    options["delivery"] = serde_json::json!("copy");
+    let args = |destination: &std::path::Path| {
+        serde_json::json!({ "projectId": "bgms-2026", "collectionId": "jonathan", "destination": destination.to_string_lossy(), "options": options })
+    };
+
+    // Outside the output roots, both commands are refused before anything runs.
+    let elsewhere = tempfile::tempdir().unwrap();
+    for command in ["preview_collection_export", "start_collection_export"] {
+        let (status, body) = call(&h, command, args(elsewhere.path()), &editor).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{command}: {body}");
+    }
+    // Someone who cannot see the project cannot export its collection.
+    for command in ["preview_collection_export", "start_collection_export"] {
+        let (status, body) = call(&h, command, args(&destination), &stranger).await;
+        assert_ne!(status, StatusCode::OK, "{command}: {body}");
+    }
+    assert!(!destination.exists(), "a refused export wrote something");
+
+    let (status, preview) = call(&h, "preview_collection_export", args(&destination), &editor).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["fileCount"], 2, "{preview}");
+
+    let (status, started) = call(&h, "start_collection_export", args(&destination), &editor).await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    let export_id = started.as_i64().unwrap();
+    let core = Arc::clone(&h.state().core);
+    let finished = on_thread(move || {
+        for _ in 0..200 {
+            let export = skwad_database::repo::exports::get_by_id(&mut core.db.conn().unwrap(), export_id).unwrap().unwrap();
+            if !matches!(export.status.as_str(), "queued" | "running") {
+                return export.status;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        "still running".to_string()
+    });
+    assert_eq!(finished, "completed");
+    let collection = destination.join("Jonathan");
+    assert_eq!(std::fs::read(collection.join("Day 1").join("Photos").join("IMG_0001.jpg")).unwrap(), b"day one photo");
+    assert_eq!(std::fs::read(collection.join("Day 2").join("Photos").join("IMG_0001.jpg")).unwrap(), b"day two photo");
+}

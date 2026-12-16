@@ -344,6 +344,9 @@ pub fn run() {
             commands::preview_export,
             commands::start_export,
             commands::cancel_export,
+            commands::preview_collection_export,
+            commands::start_collection_export,
+            commands::cancel_collection_export,
             commands::list_exports,
             // premiere
             commands::send_media_to_premiere,

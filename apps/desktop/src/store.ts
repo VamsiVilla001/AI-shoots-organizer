@@ -49,11 +49,8 @@ export type WorkspaceClipboard =
 export interface CollectionExportJob {
   collectionName: string
   destination: string
-  /** One export run per shoot the collection draws from. */
-  runs: Array<{ shootId: number; groupIds: number[] }>
-  /** Which entry of `runs` is copying now. */
-  index: number
-  /** The export record the backend reports progress against. */
+  /** The export record the backend reports progress against: one job for
+   *  every shoot the collection draws from. */
   exportId: number
   /** The user asked to stop. A cancelled run reports `finished` with no
    *  error, so remembering the ask is the only way to tell it from success. */
