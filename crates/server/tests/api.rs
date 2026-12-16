@@ -1638,6 +1638,15 @@ async fn one_players_collection_exports_from_every_shoot_in_one_job() {
     let editor = token_for(&h, "editor@example.com", "correct horse battery").await;
     let stranger = token_for(&h, "stranger@example.com", "yet another one").await;
 
+    // A job ID alone is insufficient authority to stop another editor's copy.
+    let owner = h.state().core.export_cancellation(999, "owner".to_string());
+    let (status, stopped) = call(&h, "cancel_collection_export", serde_json::json!({"exportId":999}), &stranger).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(stopped, false);
+    assert!(!owner.load(std::sync::atomic::Ordering::Relaxed));
+    assert!(h.state().core.cancel_export_job(999, "owner"));
+    h.state().core.forget_export_job(999);
+
     let shoots_root = h.media_root().join("shoots");
     let (day1, group1) = shoot_with_one_photo(&h, "Day 1", shoots_root.join("day-1"), "Jonathan", b"day one photo");
     let (day2, group2) = shoot_with_one_photo(&h, "Day 2", shoots_root.join("day-2"), "Jonathan", b"day two photo");

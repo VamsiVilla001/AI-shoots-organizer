@@ -43,6 +43,7 @@ export function ExportCollectionDialog({ collection, onClose }: { collection: Pr
   // any of the collection's source folders, and that is worth surfacing
   // before the user commits to a copy.
   useEffect(() => {
+    setPreview(null)
     if (!destination.trim()) { setPreview(null); setError(''); return }
     let cancelled = false
     const timer = setTimeout(async () => {
@@ -56,17 +57,17 @@ export function ExportCollectionDialog({ collection, onClose }: { collection: Pr
       }
     }, 250)
     return () => { cancelled = true; clearTimeout(timer) }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [destination, collection.id])
+  }, [destination, collection.id, collection.projectId, collection.sources])
 
   // Hands the copy to the background job in the store and gets out of the
   // way — progress carries on in the corner card, so a long copy doesn't pin
   // the user to this dialog.
   const start = async () => {
+    if (!collection.sources.length || !preview || running || starting) return
     setStarting(true); setError('')
     try {
       const exportId = await api.startCollectionExport(collection.projectId, collection.id, destination, COLLECTION_EXPORT_OPTIONS)
-      setJob({ collectionName: collection.name, destination, exportId, stopping: false })
+      setJob({ shootId: collection.sources[0].shootId, collectionName: collection.name, destination, exportId, stopping: false })
       onClose()
     } catch (e) {
       setError(String(e)); setStarting(false)
@@ -83,7 +84,7 @@ export function ExportCollectionDialog({ collection, onClose }: { collection: Pr
   }
 
   return <WorkspaceDialog title={`Export "${collection.name}"`} onClose={() => { if (!starting) onClose() }}>
-    <p>Copies this collection's files into a "{collection.name}" folder at the destination, with one subfolder per shoot, so they can be used there without the original library. Originals are only read.</p>
+    <p>SKWAD copies the files into “{collection.name}” with a separate folder for each shoot. Existing files are skipped. Originals stay unchanged.</p>
     <label className="field">Destination
       <div className="pw-export-destination">
         <input value={destination} disabled={starting} onChange={e => setDestination(e.target.value)} placeholder="e.g. D:\Handover\Team Entry" />

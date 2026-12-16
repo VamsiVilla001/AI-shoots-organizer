@@ -268,6 +268,22 @@ Before importing any existing editor data, map the original shoots and
 groups to the shared library, verify the result and repeat the import to
 check for duplicates. Only local mode retains the old automatic import.
 
+### Collection export across shoots
+
+The project workspace is the desktop entry point. Media Processing hosts
+the organising tools. From an open collection, Export collection asks the
+server to preview and start one copy job. The server checks project access
+and the output root for each request and resolves group references from
+the saved collection. Media IDs shared by multiple groups are included
+once. A missing source file blocks the copy. Each shoot has its own folder
+under the collection, with distinct names for identically named shoots.
+
+The export record uses the first source shoot for history. Cancellation
+uses the export ID and the initiating account, independently of analysis.
+The progress card checks recent export history for the final status even
+if the completion event was missed. Existing destination files are skipped.
+Use a fresh destination for a complete handoff.
+
 ### Desktop card import
 
 The desktop copies the card to two folders and keeps the batch ID and

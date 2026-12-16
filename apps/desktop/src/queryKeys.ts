@@ -13,7 +13,7 @@ export const SHOOT_COMPLETE_KEYS = ['shoots', 'media', 'albums', 'clusters', 'pe
 /** Named people or their face links changed. */
 export const LIBRARY_CHANGE_KEYS = ['people', 'faces', 'clusters', 'albums'] as const
 
-/** A Classic group was created, renamed, or had media added/removed. */
+/** A media group was created, renamed, or had media added/removed. */
 export const GROUP_CHANGE_KEYS = ['groups', 'groupStats', 'groupLinks', 'media'] as const
 
 /** A manual re-process or removal ran: everything analysis-derived is stale. */

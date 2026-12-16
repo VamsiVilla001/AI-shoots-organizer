@@ -88,6 +88,32 @@ This run did not build an installer or qualify a production deployment.
 | 12 | Desktop tests simulated interruption in the second copy, resumed the original batch after recreating the import service and preserved a conflicting file without releasing the card. The first copy registered over HTTPS. Repeating the batch ID returned the same shoot and PostgreSQL held exactly one scan. | Interrupt a packaged desktop during copy two and drop the real registration reply. Reopen the app and confirm one shoot, two complete copies and no source changes. |
 | 14 | The lease test reassigned a job, rejected the stale worker, accepted the current worker and ignored its duplicate result. | Qualify real worker reassignment and staged frame publication. The cache is written after the database commit. |
 
+### Task 10 evidence - project workspace and cross-shoot copy export
+
+**16 December 2026. Windows development checks passed.** The release
+incorporates the unfinished Task 10 snapshot at `cc448dd`. Both the server
+and desktop built with `cargo build --workspace --locked`. The web build
+and workspace Clippy with warnings denied passed. The locked test suite
+passed 633 tests with zero failures and seven ignored.
+
+- In the sample browser workspace, open Projects, BGIS 2026, Finals highlights
+  and Export collection. The destination starts empty with Export disabled.
+  Entering a sample path displayed the file count and size and enabled Export.
+- On isolated PostgreSQL 16 and HTTPS, the editor account indexed the five
+  Task 02 folders and grouped the expected Alex Rao media using the fixture
+  CSV. The collection preview counted 10 files. One start request returned
+  one completed job with five shoot folders. All five JPEGs and five MP4s
+  decoded with FFmpeg. Their names and SHA-256 hashes matched the fixture
+  and all 20 source hashes were unchanged.
+- Both preview and start refused a destination inside footage and a second
+  account outside the private project. Tests also covered cancellation by
+  a different account, duplicate shoot names and overlapping group membership.
+- The UI check used sample data. The live copy used the API and local disks.
+  Before rollout repeat the full editor workflow on a real NAS in the
+  packaged Windows and macOS apps, including naming and reviewing a person,
+  and open the outputs in the intended editing software. Only copy mode
+  was exercised here. The installed pilot binaries were left unchanged.
+
 ### Task 11 earlier evidence — storage check before card release
 
 Branch `claude/server-office`, on top of `d648948`, 12 December 2026. **Code built and run on the development PC. The office pair, a real NAS share, a macOS client and `b3sum --check` are open.**

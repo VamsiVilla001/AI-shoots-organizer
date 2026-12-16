@@ -26,7 +26,7 @@ export function PublishCollection({ media, projects, save, onClose, onPublished 
   const sources = useRef<CollectionSource[]>([])
   // Synchronous guard: `busy` state only takes effect after a re-render, so a
   // fast double Enter/click on the form could otherwise fire publish() twice
-  // and create two Classic groups for one collection.
+  // and create two media groups for one collection.
   const publishing = useRef(false)
   const client = useQueryClient()
   const publish = async () => {
@@ -35,7 +35,7 @@ export function PublishCollection({ media, projects, save, onClose, onPublished 
     setBusy(true); setError('')
     try {
       // create_group is get-or-create in the existing engine. Never silently
-      // append a new collection to a same-named Classic group.
+      // append a new collection to a same-named media group.
       const pendingIds = [...new Set(media.map(m => m.shootId))].filter(id => !sources.current.some(s => s.shootId === id))
       const existing = await Promise.all(pendingIds.map(id => api.listGroups(id)))
       if (existing.some(groups => groups.some(g => g.name.trim().toLocaleLowerCase() === name.trim().toLocaleLowerCase()))) {
@@ -67,7 +67,7 @@ export function PublishCollection({ media, projects, save, onClose, onPublished 
       }
       await invalidateKeys(client, GROUP_CHANGE_KEYS)
     } catch (e) {
-      setError(`${String(e)}${sources.current.length ? ' Any created groups are preserved in Classic. Retry to finish adding this collection.' : ''}`)
+      setError(`${String(e)}${sources.current.length ? ' Any groups already created are in Media Processing. Retry to finish adding this collection.' : ''}`)
     } finally { publishing.current = false; setBusy(false) }
   }
   const started = sources.current.length > 0

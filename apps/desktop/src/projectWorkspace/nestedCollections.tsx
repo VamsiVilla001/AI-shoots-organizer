@@ -72,10 +72,10 @@ export function Collections({ projects, save, replaceMembers, loading, saving, p
     try { save(next) } catch (error) { notice({ level: 'error', message: String(error) }) }
   }
 
-  // Collections only store {shootId, groupId} pointers into Classic data, and
+  // Collections only store {shootId, groupId} pointers to media groups, and
   // nothing scrubs those pointers when a shoot or group is deleted elsewhere
   // (Media Processing's "Remove indexed data", a re-process that drops a
-  // group, or Classic's own group delete). Once shoots and every group list
+  // group, or deleting a group). Once shoots and every group list
   // have loaded, prune any source that no longer resolves to a live group so
   // collections don't accumulate permanently empty, dead entries.
   useEffect(() => {
@@ -385,7 +385,7 @@ function LinkDialog({ groups, project, parentId, onSave, onClose }: { groups: Gr
   const siblings = childrenOf(project, parentId)
   const selected = available.filter(group => ids.includes(group.id))
   const duplicate = selected.find(group => siblings.some(item => item.name.toLocaleLowerCase() === group.name.toLocaleLowerCase()))
-  return <WorkspaceDialog title="Add existing collections" onClose={onClose}><p>Bring existing groups into this location. They remain available in Classic.</p><div className="pw-link-list">{available.map(group => <label key={`${group.shootId}-${group.id}`}><input type="checkbox" checked={ids.includes(group.id)} onChange={event => setIds(event.target.checked ? [...ids, group.id] : ids.filter(id => id !== group.id))} /><span>{group.name}<small>{group.mediaCount} media</small></span></label>)}</div>{available.length === 0 && <p>No unlinked groups yet. Create a collection from the media library.</p>}{duplicate && <p role="alert" className="pw-error">“{duplicate.name}” already exists in this location.</p>}<div className="pw-dialog-actions"><button onClick={onClose}>Cancel</button><button className="primary" disabled={!ids.length || Boolean(duplicate)} onClick={() => onSave(selected)}>Add {ids.length || ''} collections</button></div></WorkspaceDialog>
+  return <WorkspaceDialog title="Add existing collections" onClose={onClose}><p>Bring existing groups into this location. The original groups stay in Media Processing.</p><div className="pw-link-list">{available.map(group => <label key={`${group.shootId}-${group.id}`}><input type="checkbox" checked={ids.includes(group.id)} onChange={event => setIds(event.target.checked ? [...ids, group.id] : ids.filter(id => id !== group.id))} /><span>{group.name}<small>{group.mediaCount} media</small></span></label>)}</div>{available.length === 0 && <p>No unlinked groups yet. Create a collection from the media library.</p>}{duplicate && <p role="alert" className="pw-error">“{duplicate.name}” already exists in this location.</p>}<div className="pw-dialog-actions"><button onClick={onClose}>Cancel</button><button className="primary" disabled={!ids.length || Boolean(duplicate)} onClick={() => onSave(selected)}>Add {ids.length || ''} collections</button></div></WorkspaceDialog>
 }
 
 function ProjectEmpty({ view, onCreate }: { view: ProjectView; onCreate: () => void }) {

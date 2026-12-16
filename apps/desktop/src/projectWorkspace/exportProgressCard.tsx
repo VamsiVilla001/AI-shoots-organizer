@@ -15,32 +15,44 @@ export function ExportProgressCard() {
   const setJob = useUi(s => s.setCollectionExport)
   const pushNotice = useUi(s => s.pushNotice)
 
-  // `job` is a dependency as well as `progress` so a run that finishes before
-  // its id reaches the store is still picked up on the next render, rather
-  // than leaving the card stuck at "Copying…".
+  // Events can arrive before start returns, or be lost on reconnect.
+  // The persisted result distinguishes a stop from a job that finished first.
+  const current = progress?.exportId === job?.exportId ? progress : null
+  const finished = current?.finished
   useEffect(() => {
-    if (!job || !progress?.finished || progress.exportId !== job.exportId) return
-
-    if (progress.error) {
-      pushNotice({ level: 'error', message: `Export of "${job.collectionName}" failed: ${progress.error}` })
-      setJob(null)
-      return
+    if (!job) return
+    let disposed = false
+    let timer: ReturnType<typeof setTimeout>
+    const check = async () => {
+      try {
+        const records = await api.listExports(job.shootId)
+        if (disposed) return
+        const record = records.find(item => item.id === job.exportId)
+        if (!record) {
+          pushNotice({ level: 'warn', message: 'This export is no longer in recent activity. Check the destination folder.' })
+          setJob(null)
+          return
+        }
+        if (record.status !== 'queued' && record.status !== 'running') {
+          if (record.status === 'failed') {
+            pushNotice({ level: 'error', message: record.error || 'Collection export failed.' })
+          } else if (record.status === 'cancelled') {
+            pushNotice({ level: 'warn', message: `Export of "${job.collectionName}" stopped. Files already copied were kept.` })
+          } else {
+            pushNotice({ level: 'success', message: `Exported "${job.collectionName}" to ${record.destination}.` })
+          }
+          setJob(null)
+          return
+        }
+      } catch { /* Retry after a temporary disconnection. */ }
+      if (!disposed) timer = setTimeout(check, 5000)
     }
-    if (job.stopping) {
-      pushNotice({ level: 'warn', message: `Export of "${job.collectionName}" stopped. Files already copied were kept.` })
-      setJob(null)
-      return
-    }
-    pushNotice({ level: 'success', message: `Exported "${job.collectionName}" to ${job.destination}.` })
-    setJob(null)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [progress, job])
+    timer = setTimeout(check, finished ? 0 : 2000)
+    return () => { disposed = true; clearTimeout(timer) }
+  }, [job, finished, pushNotice, setJob])
 
   if (!job) return null
 
-  // Only trust progress that belongs to this job: a Classic export running
-  // alongside reports into the same store slot.
-  const current = progress?.exportId === job.exportId ? progress : null
   const done = current ? current.filesDone + current.filesSkipped : 0
   const total = current?.filesTotal ?? 0
   const percent = total > 0 ? Math.min(100, (done / total) * 100) : 0
@@ -54,7 +66,11 @@ export function ExportProgressCard() {
           disabled={job.stopping}
           onClick={() => {
             setJob({ ...job, stopping: true })
-            void api.cancelCollectionExport(job.exportId)
+            void api.cancelCollectionExport(job.exportId).catch(error => {
+              if (useUi.getState().collectionExport?.exportId !== job.exportId) return
+              setJob({ ...job, stopping: false })
+              pushNotice({ level: 'error', message: String(error) })
+            })
           }}
         >
           {job.stopping ? 'Stopping…' : 'Stop'}

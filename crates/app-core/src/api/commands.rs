@@ -2060,9 +2060,11 @@ pub fn start_collection_export(
     options: ExportOptions,
 ) -> Result<i64> {
     let collection = visible_collection(ctx, &project_id, &collection_id)?;
+    let (owner, _, _) = crate::api::catalogue::current_project_identity(ctx)?;
     Ok(crate::export::start_collection(
         Arc::clone(&ctx.sink),
         Arc::clone(&ctx.state),
+        owner,
         &collection.name,
         &collection.sources,
         PathBuf::from(destination),
@@ -2072,7 +2074,8 @@ pub fn start_collection_export(
 
 /// Stops a running collection export. False when none has that id.
 pub fn cancel_collection_export(ctx: &Ctx, export_id: i64) -> Result<bool> {
-    Ok(ctx.state.cancel_export_job(export_id))
+    let (caller, _, _) = crate::api::catalogue::current_project_identity(ctx)?;
+    Ok(ctx.state.cancel_export_job(export_id, &caller))
 }
 
 pub fn list_exports(ctx: &Ctx, shoot_id: i64) -> Result<Vec<ExportRecord>> {

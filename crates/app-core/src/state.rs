@@ -84,7 +84,7 @@ pub struct AppState {
     cancellations: Mutex<HashMap<i64, Arc<AtomicBool>>>,
     /// Cancellation flags of exports that span shoots, by export id. Kept
     /// apart from the per-shoot flags so stopping one never pauses a shoot.
-    export_cancellations: Mutex<HashMap<i64, Arc<AtomicBool>>>,
+    export_cancellations: Mutex<HashMap<i64, (String, Arc<AtomicBool>)>>,
     /// Why a shoot's queue is stalled (missing FFmpeg, missing models), kept
     /// only in memory: a blockage is a fact about this run, not about the
     /// stored job. Entries age out on their own once work resumes.
@@ -316,29 +316,26 @@ impl AppState {
         for flag in self.cancellations.lock().values() {
             flag.store(true, Ordering::Relaxed);
         }
-        for flag in self.export_cancellations.lock().values() {
+        for (_, flag) in self.export_cancellations.lock().values() {
             flag.store(true, Ordering::Relaxed);
         }
     }
 
     /// The cancellation flag of a running cross-shoot export, created when it starts.
-    pub fn export_cancellation(&self, export_id: i64) -> Arc<AtomicBool> {
-        Arc::clone(
-            self.export_cancellations
-                .lock()
-                .entry(export_id)
-                .or_insert_with(|| Arc::new(AtomicBool::new(false))),
-        )
+    pub fn export_cancellation(&self, export_id: i64, owner: String) -> Arc<AtomicBool> {
+        let flag = Arc::new(AtomicBool::new(false));
+        self.export_cancellations.lock().insert(export_id, (owner, Arc::clone(&flag)));
+        flag
     }
 
     /// Stops a running cross-shoot export. False when none has that id.
-    pub fn cancel_export_job(&self, export_id: i64) -> bool {
+    pub fn cancel_export_job(&self, export_id: i64, caller: &str) -> bool {
         match self.export_cancellations.lock().get(&export_id) {
-            Some(flag) => {
+            Some((owner, flag)) if owner == caller => {
                 flag.store(true, Ordering::Relaxed);
                 true
             }
-            None => false,
+            _ => false,
         }
     }
 

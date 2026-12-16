@@ -111,7 +111,7 @@ mockIPC((command, args) => {
       ? { shootId: 1, mediaTotal: 3, mediaScanned: 3, mediaAnalysed: 2, mediaFailed: 0, facesDetected: 4, facesRecognised: 2, facesUnknown: 2, photosTotal: 3, videosTotal: 0, jobsQueued: 1, jobsRunning: 1, jobsFailed: 0, jobsDone: 2, percent: 67, stage: 'analysing', stages: [], active: [], blockedReason: null, blockedKind: null }
       : { shootId: a.shootId, mediaTotal: 3, mediaScanned: 3, mediaAnalysed: 3, mediaFailed: 0, facesDetected: 0, facesRecognised: 0, facesUnknown: 0, photosTotal: 3, videosTotal: 0, jobsQueued: 0, jobsRunning: 0, jobsFailed: 0, jobsDone: 3, percent: 100, stage: 'complete', stages: [], active: [], blockedReason: null, blockedKind: null }
     case 'get_shoot_telemetry': return { shootId: a.shootId, run: null, samples: [], stages: [] }
-    case 'preview_export': return { fileCount: 3, totalBytes: 3072000, folders: ['Sample collection'] }
+    case 'preview_collection_export': case 'preview_export': return { fileCount: 3, totalBytes: 3072000, folders: ['Sample collection'] }
     default: throw new Error('This action needs the desktop app. The browser preview uses sample data only.')
   }
 }, { shouldMockEvents: true })

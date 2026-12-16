@@ -47,19 +47,19 @@ export type WorkspaceClipboard =
  * with only the corner progress card on screen.
  */
 export interface CollectionExportJob {
+  shootId: number
   collectionName: string
   destination: string
   /** The export record the backend reports progress against: one job for
    *  every shoot the collection draws from. */
   exportId: number
-  /** The user asked to stop. A cancelled run reports `finished` with no
-   *  error, so remembering the ask is the only way to tell it from success. */
+  /** Disable Stop while the server processes the request. */
   stopping: boolean
 }
 
 interface UiState {
   screen: Screen
-  /** Applied to <html data-theme> by App; both the Classic and Project-workspace shells share it. */
+  /** Applied to <html data-theme> by App. */
   theme: Theme
   /** The shoot the workspace screens operate on. */
   activeShootId: number | null

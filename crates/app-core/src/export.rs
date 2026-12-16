@@ -180,9 +180,9 @@ pub fn preview_collection(
                 continue;
             };
             let shoot_id = item.shoot_id;
-            let Some(file) = source_file(item) else {
-                continue;
-            };
+            let file = source_file(item).ok_or_else(|| ExportRunError::Other(
+                format!("Collection file {media_id} is offline. Reconnect the source and try again."),
+            ))?;
             match by_shoot.iter_mut().find(|(id, _)| *id == shoot_id) {
                 Some((_, files)) => files.push(file),
                 None => by_shoot.push((shoot_id, vec![file])),
@@ -203,10 +203,11 @@ pub fn preview_collection(
         }
     }
 
-    // The same check single-shoot export makes. The collection's folder is
-    // one sanitised name inside `destination`, so checking `destination` covers it.
+    // The generated collection folder can itself coincide with a source.
     skwad_export_engine::validate_destination(destination, &source_roots)?;
     let target = destination.join(skwad_export_engine::sanitise_component(collection_name));
+
+    skwad_export_engine::validate_destination(&target, &source_roots)?;
 
     // Two shoots with the same name still get a folder each.
     let mut taken = HashSet::new();
@@ -230,6 +231,7 @@ pub fn preview_collection(
 pub fn start_collection(
     sink: Arc<dyn ProgressSink>,
     state: Arc<AppState>,
+    owner: String,
     collection_name: &str,
     sources: &[ProjectCollectionSource],
     destination: PathBuf,
@@ -253,14 +255,22 @@ pub fn start_collection(
         exports::set_total(&mut conn, id, plan.len() as i64)?;
         id
     };
-    let cancel = state.export_cancellation(export_id);
+    let cancel = state.export_cancellation(export_id, owner);
+    let worker = Arc::clone(&state);
     std::thread::Builder::new()
         .name("skwad-export".into())
         .spawn(move || {
-            run(sink, Arc::clone(&state), export_id, record_shoot, target, plan, options, cancel);
-            state.forget_export_job(export_id);
+            run(sink, Arc::clone(&worker), export_id, record_shoot, target, plan, options, cancel);
+            worker.forget_export_job(export_id);
         })
-        .map_err(|e| ExportRunError::Other(format!("could not start the export thread: {e}")))?;
+        .map_err(|e| {
+            state.forget_export_job(export_id);
+            let message = format!("could not start the export thread: {e}");
+            if let Ok(mut conn) = state.db.conn() {
+                let _ = exports::finish(&mut conn, export_id, ExportStatus::Failed, Some(&message));
+            }
+            ExportRunError::Other(message)
+        })?;
     Ok(export_id)
 }
 
