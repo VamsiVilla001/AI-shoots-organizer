@@ -8,6 +8,8 @@
 //! skwad-server uninstall | start | stop | status
 //! skwad-server enrol --server URL --email … --password … --name …   enrol this box as a worker
 //! skwad-server worker --server URL --token …                    analyse for a server, headless
+//! skwad-server backup --to DIR [--pg-bin DIR]        database and library files into a new folder in DIR
+//! skwad-server restore --from BACKUP [--pg-bin DIR]  onto an empty library and an empty database
 //! ```
 //!
 //! Configuration precedence is command line, then environment, then the
@@ -24,7 +26,7 @@ mod service;
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (command, rest) = match args.first().map(String::as_str) {
-        Some(c @ ("run" | "doctor" | "create-user" | "enrol" | "worker" | "tls" | "install" | "uninstall" | "start" | "stop" | "status" | "help" | "--help" | "-h")) => (c, &args[1..]),
+        Some(c @ ("run" | "doctor" | "create-user" | "enrol" | "worker" | "tls" | "backup" | "restore" | "install" | "uninstall" | "start" | "stop" | "status" | "help" | "--help" | "-h")) => (c, &args[1..]),
         Some(flag) if flag.starts_with("--") => ("run", &args[..]),
         Some(other) => {
             eprintln!("unrecognised command: {other}\n");
@@ -79,6 +81,13 @@ fn main() {
             init_console_logging();
             if let Err(error) = worker(rest) {
                 eprintln!("skwad-server: {error}");
+                std::process::exit(1);
+            }
+        }
+        "backup" | "restore" => {
+            init_console_logging();
+            if let Err(error) = backup_or_restore(command, rest) {
+                eprintln!("skwad-server: {error:#}");
                 std::process::exit(1);
             }
         }
@@ -288,6 +297,54 @@ clients connect to https://<one of the names above>:{}", config.bind.port());
     }
 }
 
+/// `backup --to DIR [--pg-bin DIR] [flags]` and `restore --from BACKUP
+/// [--pg-bin DIR] [flags]`. The flags pick the library and database exactly
+/// as `run` does, so a backup is of what the server opens.
+fn backup_or_restore(command: &str, rest: &[String]) -> anyhow::Result<()> {
+    let (flags, config_args) = take_flags(rest, &["--to", "--from", "--pg-bin"]);
+    let overrides = cli_overrides(&config_args).map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    let config = ServerConfig::resolve(overrides).map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    let (paths, db) = skwad_server::library_and_database(&config)?;
+    let pg_bin = flags.get("--pg-bin").map(std::path::PathBuf::from);
+    let megabytes = |bytes: u64| bytes as f64 / 1_000_000.0;
+    if command == "backup" {
+        let to = flags
+            .get("--to")
+            .ok_or_else(|| anyhow::anyhow!("--to DIR is required"))?;
+        let made = skwad_server::backup::backup(&paths, &db, std::path::Path::new(to), pg_bin.as_deref())?;
+        println!("{}", made.folder.display());
+        println!(
+            "{} files, {:.1} MB, database version {}, in {:.1?}",
+            made.files,
+            megabytes(made.bytes),
+            made.migration,
+            made.elapsed
+        );
+        println!("It holds password hashes, account keys and the https private key: keep it where only administrators can read it.");
+    } else {
+        let from = flags
+            .get("--from")
+            .ok_or_else(|| anyhow::anyhow!("--from BACKUP is required"))?;
+        let restored = skwad_server::backup::restore(&paths, &db, std::path::Path::new(from), pg_bin.as_deref())?;
+        println!(
+            "restored {} files, {:.1} MB, database version {}, in {:.1?}",
+            restored.files,
+            megabytes(restored.bytes),
+            restored.migration,
+            restored.elapsed
+        );
+        if restored.thumbnails_elsewhere > 0 {
+            println!(
+                "warning: {} thumbnails point outside {} and will not show",
+                restored.thumbnails_elsewhere,
+                paths.thumbnails.display()
+            );
+        }
+        println!("Next: skwad-server doctor, then start the server. Everyone signs in again.");
+    }
+    Ok(())
+}
+
 /// Where a headless worker keeps its own state: models, downloads, machine id.
 fn worker_home(flags: &std::collections::HashMap<String, String>) -> std::path::PathBuf {
     flags
@@ -424,7 +481,9 @@ fn print_usage() {
            skwad-server enrol --server URL --email E --password P --name N [--home DIR] [--certificate FP]\n  \
            skwad-server worker --server URL --token T [--home DIR] [--ai-workers N] [--certificate FP]\n  \
            skwad-server tls create [--name HOST]... [--force] [flags]   make this server's https certificate\n  \
-           skwad-server tls show [flags]   print its fingerprint, for each client to confirm\n"
+           skwad-server tls show [flags]   print its fingerprint, for each client to confirm\n  \
+           skwad-server backup --to DIR [--pg-bin DIR] [flags]   back up the database and library into a new folder in DIR\n  \
+           skwad-server restore --from BACKUP [--pg-bin DIR] [flags]   restore one onto an empty library and database\n"
     );
     #[cfg(windows)]
     println!(

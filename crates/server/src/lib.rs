@@ -23,6 +23,7 @@
 //! it speaks.
 
 pub mod auth;
+pub mod backup;
 pub mod catalogues;
 pub mod config;
 pub mod confine;
@@ -83,15 +84,22 @@ const ADMIN_COMMANDS: &[&str] = &[
     "revoke_machine",
 ];
 
+/// The library folders and database a configuration points at: what [`boot`]
+/// opens, and so what `backup` and `restore` work on.
+pub fn library_and_database(config: &ServerConfig) -> anyhow::Result<(AppPaths, PgConfig)> {
+    let paths = AppPaths::create_with_cache(&config.library_root, config.cache_root.as_deref())?;
+    let db_config = match &config.database_url {
+        Some(url) => PgConfig::from_url(url)?,
+        None => PgConfig::resolve(&paths.root),
+    };
+    Ok((paths, db_config))
+}
+
 /// Opens the database, starts the workers, and returns the assembled state.
 ///
 /// Separate from [`serve`] so a test can drive the API without binding a port.
 pub fn boot(config: ServerConfig) -> anyhow::Result<(Arc<ServerState>, WorkerPool)> {
-    let paths = AppPaths::create_with_cache(&config.library_root, config.cache_root.as_deref())?;
-    let mut db_config = match &config.database_url {
-        Some(url) => PgConfig::from_url(url)?,
-        None => PgConfig::resolve(&paths.root),
-    };
+    let (paths, mut db_config) = library_and_database(&config)?;
     if db_config.password.is_none() {
         // A service has no keyring entry; the pgpass file and
         // SKWAD_DATABASE_PASSWORD are what `resolve` already consults.

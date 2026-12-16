@@ -480,6 +480,85 @@ Shoots live under the media roots. For clients to open originals (double-click,
 give each shoot a **share path** — the UNC path clients reach the same folder
 by — in the shoot's settings.
 
+#### Back up and restore
+
+`skwad-server backup` saves everything editors made, plus what the server needs
+to start again, into one new folder:
+
+```powershell
+skwad-server backup --to D:\SKWAD-backups
+```
+
+It uses the same settings as the service (`server.env`, environment, flags), so
+it backs up the library and database the server actually opens. It can run
+while the service is running: the database is dumped as one consistent
+snapshot, then the files are copied. It prints the new folder, for example
+`D:\SKWAD-backups\skwad-backup-20261216-141617`. A folder whose name still ends
+in `.partial` is an unfinished backup; delete it.
+
+| In the backup | Not in the backup |
+| --- | --- |
+| The database: shoots, faces, confirmed names and corrections, groups, collections, projects and members, ratings, notes, jobs | Sessions: everyone signs in again after a restore |
+| `auth\credentials.json`: the accounts and their password hashes | `database.json` and `server.env`: give the new server its settings yourself |
+| `auth\identities\`: each account's catalogue keypair | Logs, proxies, review frames and face crops: rebuilt when needed |
+| `tls\`: the https certificate **and its private key** | Published catalogue packages (`catalogues\outbox`) |
+| `models\` | Machine settings and the machine id under `%PROGRAMDATA%\SKWAD\library\machine` |
+| The thumbnail cache | The originals: they stay on the NAS, which needs its own backup |
+
+The backup holds password hashes, every account's private key and the
+server's https private key. It takes the permissions of the folder it is
+written into, so write it only where the service account and administrators
+can read, and keep a copy off this PC.
+
+`backup` and `restore` run PostgreSQL's own `pg_dump` and `pg_restore`, from
+the **same major version as the database server**: an older `pg_restore`
+cannot read a newer dump, and a newer one sends settings an older server
+rejects. They are found in `C:\Program Files\PostgreSQL\<version>\bin` (or
+`/usr/lib/postgresql/<version>/bin` on Linux), then on `PATH`; otherwise pass
+`--pg-bin <folder>`. If the versions do not match, the command says which it
+found and stops. The Docker image in `server\` does not include them yet: run
+the backup from a machine that has them, pointed at the same database and a
+copy of the library folder.
+
+Schedule it with Task Scheduler (daily, as an administrator, "run whether the
+user is logged on or not"). Each run makes a new folder; delete old ones
+yourself.
+
+**Restoring** needs an empty library folder and an empty database (no tables
+in its schema). Restore refuses anything else rather than overwrite it.
+
+1. Install the server as in steps 1–2 above, pointing `SKWAD_SERVER_LIBRARY` at
+   a new, empty folder and `SKWAD_DATABASE_URL` at a new, empty database. Do not
+   start the service or run `create-user` first: both create what restore needs
+   to be absent. Give `SKWAD_SERVER_MEDIA_ROOTS` the same folders as before, so
+   the shoots' paths still lead to the originals.
+2. Restore:
+
+   ```powershell
+   skwad-server restore --from D:\SKWAD-backups\skwad-backup-20261216-141617
+   ```
+
+   It checks every file against the backup's manifest first; a changed or
+   missing file stops it before anything is written. The database is restored
+   in one transaction, and if that fails the files it copied are removed again.
+   Thumbnail paths are moved to the new library folder. If some could not be
+   moved (they pointed somewhere else already), it prints how many; those
+   thumbnails will not show.
+3. If the backup's `tls\` was restored, set `SKWAD_SERVER_TLS_CERT` / `_KEY` to
+   the files under the new library's `tls\`: same certificate, same
+   fingerprint. It lists the old server's names and address (`tls show`); if
+   the new server is reached by others, make a new one with `tls create
+   --force`, and each client confirms its fingerprint.
+4. `skwad-server doctor`, then `skwad-server install` and `start` as before.
+   Everyone signs in again with their usual password.
+
+The restore must use the same schema name as the backup (`public` unless
+`SKWAD_DATABASE_URL` has `?schema=`) and a PostgreSQL of the same major
+version or newer. Restore onto the same operating system: thumbnail paths are
+Windows paths on a Windows server. Measured on one PC with PostgreSQL 16,
+20,000 photos, 40,000 faces and 20,000 thumbnails (395 MB): backup 30 s,
+restore 26 s.
+
 ### A client
 
 Install the desktop app as usual. On the database screen choose **Or use a

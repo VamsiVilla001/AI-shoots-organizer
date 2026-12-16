@@ -137,7 +137,10 @@ change the other in the same commit.
   mattered — two tests running at once cannot see each other's rows. Run
   `npm run db:setup` once; `SKWAD_TEST_DATABASE_URL` overrides the default of
   `postgres://postgres:postgres@localhost:5432/skwad_test`. Everything else
-  stays hermetic (temp dirs; no models or network).
+  stays hermetic (temp dirs; no models or network). The backup test also runs
+  `pg_dump` and `pg_restore` of the test server's major version and creates and
+  drops one database; `SKWAD_TEST_PG_BIN` names their folder if they are not in
+  the usual place.
   - Test pools are deliberately `max_size(2)` with `min_idle(0)`. `cargo test`
     runs one pool *per test in parallel*, so the real ceiling is
     `max_size × test threads` against the server's `max_connections`; a pool of

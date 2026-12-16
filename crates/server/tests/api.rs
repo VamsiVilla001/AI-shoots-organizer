@@ -1702,3 +1702,323 @@ async fn one_players_collection_exports_from_every_shoot_in_one_job() {
     assert_eq!(std::fs::read(collection.join("Day 1").join("Photos").join("IMG_0001.jpg")).unwrap(), b"day one photo");
     assert_eq!(std::fs::read(collection.join("Day 2").join("Photos").join("IMG_0001.jpg")).unwrap(), b"day two photo");
 }
+
+// --- task 13: a backup restores onto a clean server ---------------------------
+
+fn test_database_url() -> String {
+    std::env::var("SKWAD_TEST_DATABASE_URL").unwrap_or_else(|_| "postgres://postgres:postgres@localhost:5432/skwad_test".to_string())
+}
+
+/// The PostgreSQL client tools, when the ones matching the test server are not
+/// where an operator's would be found.
+fn test_pg_bin() -> Option<std::path::PathBuf> {
+    std::env::var_os("SKWAD_TEST_PG_BIN").map(std::path::PathBuf::from)
+}
+
+/// A database of its own on the test server, for a restore to land in.
+/// Dropped afterwards, even when the test fails.
+struct ScratchDatabase(String);
+
+impl ScratchDatabase {
+    fn create() -> Self {
+        let name = format!("skwad_restore_{}", uuid::Uuid::new_v4().simple());
+        let statement = format!("CREATE DATABASE {name}");
+        on_thread(move || {
+            let mut admin = skwad_database::postgres::Client::connect(&test_database_url(), skwad_database::postgres::NoTls).unwrap();
+            admin.batch_execute(&statement).unwrap();
+        });
+        ScratchDatabase(name)
+    }
+
+    fn config(&self, schema: &str) -> skwad_database::PgConfig {
+        let mut config = skwad_database::PgConfig::from_url(&test_database_url()).unwrap();
+        config.database = self.0.clone();
+        config.schema = Some(schema.to_string());
+        config
+    }
+}
+
+impl Drop for ScratchDatabase {
+    fn drop(&mut self) {
+        let statement = format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", self.0);
+        std::thread::spawn(move || {
+            if let Ok(mut admin) = skwad_database::postgres::Client::connect(&test_database_url(), skwad_database::postgres::NoTls) {
+                let _ = admin.batch_execute(&statement);
+            }
+        })
+        .join()
+        .unwrap();
+    }
+}
+
+/// Every row of every table in the library's schema as JSON text, in a fixed
+/// order: what "nothing was lost" is compared on. Thumbnail paths are left
+/// out because they name the library folder, which a restore may move.
+fn every_row(config: &skwad_database::PgConfig) -> std::collections::BTreeMap<String, Vec<String>> {
+    let config = config.clone();
+    on_thread(move || {
+        let schema = config.schema.clone().unwrap();
+        let mut client = config.to_postgres_config().connect(skwad_database::postgres::NoTls).unwrap();
+        let tables: Vec<String> = client
+            .query("SELECT tablename::text FROM pg_tables WHERE schemaname = $1 ORDER BY 1", &[&schema])
+            .unwrap()
+            .iter()
+            .map(|row| row.get(0))
+            .collect();
+        tables
+            .into_iter()
+            .map(|table| {
+                let sql = format!("SELECT (to_jsonb(t) - 'thumbnail_path')::text FROM \"{schema}\".\"{table}\" t ORDER BY 1");
+                let rows = client.query(&sql, &[]).unwrap().iter().map(|row| row.get(0)).collect();
+                (table, rows)
+            })
+            .collect()
+    })
+}
+
+/// The bytes of every photo under `folder`, sorted.
+fn photos_under(folder: &std::path::Path) -> Vec<Vec<u8>> {
+    let mut found = Vec::new();
+    let mut pending = vec![folder.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|e| e == "jpg") {
+                found.push(std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// The release check for task 13: everything editors made on one server is
+/// backed up, restored onto a clean library and an empty database, and the
+/// restored server serves it, signs people in again and exports the originals.
+#[tokio::test]
+async fn a_backup_restores_onto_a_clean_server_with_everything_editors_made() {
+    use skwad_app_core::api::UserRole;
+    use skwad_database::models::{BoundingBox, MediaType, NewFace, NewMedia};
+    use skwad_database::repo::{faces, media, people, shoots};
+
+    let h = harness_with(|config, dir| {
+        for folder in ["shoots", "exports"] {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+        }
+        config.media_roots = vec![dir.join("shoots")];
+        config.output_roots = vec![dir.join("exports")];
+    });
+    add_user(&h, "editor@example.com", "correct horse battery", UserRole::Member);
+    let token = token_for(&h, "editor@example.com", "correct horse battery").await;
+    let paths = h.state().core.paths.clone();
+
+    // What an installed server keeps in its library besides the database.
+    std::fs::write(paths.models.join("face-model.onnx"), b"model weights").unwrap();
+    skwad_server::tls::create(&paths.root, &["skwad-server".to_string()], false).unwrap();
+    std::fs::create_dir_all(paths.root.join("auth").join("identities")).unwrap();
+    std::fs::write(paths.root.join("auth").join("identities").join("editor.json"), b"{\"keypair\":1}").unwrap();
+
+    // Two real photos on the "NAS", and the shoot an analysis would have left.
+    let day = h.media_root().join("shoots").join("day-1");
+    std::fs::create_dir_all(&day).unwrap();
+    std::fs::write(day.join("a.jpg"), b"first original").unwrap();
+    std::fs::write(day.join("b.jpg"), b"second original").unwrap();
+    let thumbnail = paths.thumbnails.join("ab").join("a.webp");
+    std::fs::create_dir_all(thumbnail.parent().unwrap()).unwrap();
+    std::fs::write(&thumbnail, b"thumbnail of a").unwrap();
+    let core = Arc::clone(&h.state().core);
+    let (day_dir, thumb) = (day.clone(), thumbnail.display().to_string());
+    let (shoot, file_a, file_b, face_a, face_b, jonathan, mavi) = on_thread(move || {
+        let mut conn = core.db.conn().unwrap();
+        let shoot = shoots::create(&mut conn, "Day 1", &day_dir.display().to_string()).unwrap();
+        let mut files = Vec::new();
+        let mut found = Vec::new();
+        for name in ["a.jpg", "b.jpg"] {
+            let file = media::upsert(
+                &mut conn,
+                &NewMedia {
+                    shoot_id: shoot.id,
+                    path: day_dir.join(name).display().to_string(),
+                    filename: name.into(),
+                    media_type: MediaType::Photo,
+                    extension: "jpg".into(),
+                    file_size: 15,
+                    content_key: name.into(),
+                    captured_at: None,
+                    normalized_relative_path: None,
+                },
+            )
+            .unwrap();
+            let face = faces::insert(
+                &mut conn,
+                &NewFace {
+                    media_id: file,
+                    shoot_id: shoot.id,
+                    bbox: BoundingBox { x: 0.1, y: 0.1, w: 0.2, h: 0.2 },
+                    landmarks: None,
+                    detection_confidence: 0.9,
+                    embedding: Some(vec![0.5; 4]),
+                    quality: None,
+                    frame_time: None,
+                    crop_path: None,
+                    model_key: None,
+                },
+            )
+            .unwrap();
+            files.push(file);
+            found.push(face);
+        }
+        media::set_thumbnail(&mut conn, files[0], &thumb).unwrap();
+        let jonathan = people::get_or_create(&mut conn, "Jonathan", None).unwrap().id;
+        let mavi = people::get_or_create(&mut conn, "Mavi", None).unwrap().id;
+        (shoot.id, files[0], files[1], found[0], found[1], jonathan, mavi)
+    });
+
+    // What editors do: confirm names (and correct one), group, rate, take
+    // notes, and put the shoot in a project with a collection.
+    for (face, player) in [(face_a, jonathan), (face_b, mavi), (face_b, jonathan)] {
+        let (status, body) = call(&h, "assign_faces", serde_json::json!({ "faceIds": [face], "personId": player }), &token).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let (status, group) = call(&h, "create_group", serde_json::json!({ "shootId": shoot, "name": "Selects" }), &token).await;
+    assert_eq!(status, StatusCode::OK, "{group}");
+    let group_id = group["id"].as_i64().unwrap();
+    let edits = [
+        ("add_media_to_group", serde_json::json!({ "shootId": shoot, "groupId": group_id, "groupName": null, "mediaIds": [file_a, file_b], "moveFiles": false })),
+        ("set_media_editorial", serde_json::json!({ "mediaIds": [file_a], "rating": 4, "pickState": null })),
+        ("update_group", serde_json::json!({ "groupId": group_id, "folderName": "Selects", "notes": "for the client" })),
+        ("update_person", serde_json::json!({ "personId": jonathan, "team": "Team A", "notes": "captain" })),
+    ];
+    for (command, args) in edits {
+        let (status, body) = call(&h, command, args, &token).await;
+        assert_eq!(status, StatusCode::OK, "{command}: {body}");
+    }
+    let mut project = bgms_project();
+    project["collections"] = serde_json::json!([{
+        "id": "finals", "projectId": "bgms-2026", "parentId": null, "name": "Finals", "notes": "day one",
+        "sortOrder": 0, "sources": [{ "shootId": shoot, "groupId": group_id }], "createdAt": "", "updatedAt": ""
+    }]);
+    let (status, body) = call(&h, "save_project", serde_json::json!({ "project": project }), &token).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = call(&h, "set_shoot_project", serde_json::json!({ "shootId": shoot, "projectId": "bgms-2026" }), &token).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // Back it up.
+    let core = Arc::clone(&h.state().core);
+    let schema: String = on_thread(move || core.db.conn().unwrap().query_one("SELECT current_schema()::text", &[]).unwrap().get(0));
+    let mut source = h.state().core.db.config().clone();
+    source.schema = Some(schema.clone());
+    let before = every_row(&source);
+    for table in ["faces", "media", "media_group_items", "people", "project_collection_sources", "project_shoots", "projects"] {
+        assert!(!before[table].is_empty(), "the fixture left {table} empty");
+    }
+    let backups = tempfile::tempdir().unwrap();
+    let (from, to, bin) = (paths.clone(), backups.path().to_path_buf(), test_pg_bin());
+    let made = on_thread(move || skwad_server::backup::backup(&from, &source, &to, bin.as_deref())).unwrap();
+    assert!(made.folder.starts_with(backups.path()));
+    assert!(made.folder.join("manifest.json").is_file());
+
+    // Restore onto a clean library and an empty database.
+    let scratch = ScratchDatabase::create();
+    let target = scratch.config(&schema);
+    let restored_dir = tempfile::tempdir().unwrap();
+    let restored_library = restored_dir.path().join("library");
+    let restored_paths = AppPaths::create(&restored_library).unwrap();
+    let (into, db, folder, bin) = (restored_paths.clone(), target.clone(), made.folder.clone(), test_pg_bin());
+    let report = on_thread(move || skwad_server::backup::restore(&into, &db, &folder, bin.as_deref())).unwrap();
+    assert_eq!(report.files, made.files);
+    assert_eq!(report.thumbnails_elsewhere, 0, "every thumbnail path moved to the new library");
+    assert_eq!(every_row(&target), before, "every row came back as it was");
+
+    // A second restore over it is refused, and changes nothing.
+    let (into, db, folder, bin) = (restored_paths.clone(), target.clone(), made.folder.clone(), test_pg_bin());
+    let again = on_thread(move || skwad_server::backup::restore(&into, &db, &folder, bin.as_deref()));
+    assert!(again.is_err(), "restoring over a library that has accounts must be refused");
+
+    // Boot the restored server, as an operator would after `restore`.
+    let shoots_root = h.media_root().join("shoots");
+    let exports = restored_dir.path().join("exports");
+    std::fs::create_dir_all(&exports).unwrap();
+    let (library, machine, outputs, db) = (
+        restored_library.clone(),
+        restored_dir.path().join("machine").join("machine-settings.json"),
+        exports.clone(),
+        target.clone(),
+    );
+    let (state, workers) = on_thread(move || {
+        let config = ServerConfig {
+            library_root: library,
+            machine_settings_file: Some(machine),
+            media_roots: vec![shoots_root],
+            output_roots: vec![outputs],
+            local_analysis: false,
+            ..Default::default()
+        };
+        let db = Database::connect(db).unwrap();
+        skwad_server::boot_with(config, restored_paths, db).unwrap()
+    });
+    let r = Harness {
+        app: router(Arc::clone(&state)),
+        state: Some(state),
+        workers: Some(workers),
+        _dir: restored_dir,
+    };
+
+    // Sessions are not carried over; accounts are.
+    let (status, _) = call(&r, "list_people", serde_json::json!({ "shootId": null }), &token).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let token = token_for(&r, "editor@example.com", "correct horse battery").await;
+    let (_, file) = call(&r, "get_media", serde_json::json!({ "mediaId": file_a }), &token).await;
+    assert_eq!(file["rating"], 4, "{file}");
+    assert_eq!(shoot_ids_in(&r, &token, "bgms-2026").await, Some(vec![shoot]));
+
+    // The thumbnail is served from the new library, with the old one gone.
+    std::fs::remove_file(&thumbnail).unwrap();
+    let response = r.app.clone().oneshot(get(&format!("/media/thumb/{file_a}"), &token)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.into_body().collect().await.unwrap().to_bytes().as_ref(), b"thumbnail of a");
+    for kept in [
+        restored_library.join("models").join("face-model.onnx"),
+        restored_library.join("auth").join("identities").join("editor.json"),
+        restored_library.join(skwad_server::tls::TLS_DIR).join(skwad_server::tls::KEY_FILE),
+    ] {
+        assert!(kept.is_file(), "{} was not restored", kept.display());
+    }
+
+    // New rows carry on after the old ones rather than colliding with them.
+    let core = Arc::clone(&r.state().core);
+    let newcomer = on_thread(move || people::get_or_create(&mut core.db.conn().unwrap(), "Newcomer", None).unwrap().id);
+    assert!(newcomer > jonathan.max(mavi));
+
+    // And an export from the restored server copies the originals out.
+    let destination = exports.join("day-1");
+    let mut options = export_options();
+    options["delivery"] = serde_json::json!("copy");
+    let (status, started) = call(
+        &r,
+        "start_export",
+        serde_json::json!({ "shootId": shoot, "destination": destination.to_string_lossy(), "options": options }),
+        &token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    let export_id = started.as_i64().unwrap();
+    let core = Arc::clone(&r.state().core);
+    let finished = on_thread(move || {
+        for _ in 0..200 {
+            let export = skwad_database::repo::exports::get_by_id(&mut core.db.conn().unwrap(), export_id).unwrap().unwrap();
+            if !matches!(export.status.as_str(), "queued" | "running") {
+                return export.status.as_str().to_string();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        "still running".to_string()
+    });
+    assert_eq!(finished, "completed");
+    assert_eq!(photos_under(&destination), vec![b"first original".to_vec(), b"second original".to_vec()]);
+
+    drop(r);
+    drop(scratch);
+}
