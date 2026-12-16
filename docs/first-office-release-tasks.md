@@ -6,6 +6,37 @@ For each applicable task, record the release commit or installer version, enviro
 
 **Development setup, 11 December 2026.** Use this Windows PC, disposable accounts and local fixture folders while the office has no separate server or users. Use distinct folders for originals, incoming card copies and exports. Windows and macOS are the intended client platforms. Windows, macOS and Linux are candidate server hosts, with Windows built and tested first. Platform qualification, real share permissions, independent card storage and clean-client installation require separate evidence before rollout.
 
+### Installed Windows pilot — 16 December 2026
+
+**Rollout blocked on Task 04.** Open two sessions A and B for the same editor.
+Sign out B. A still gets HTTP 200 for `list_shoots`, but
+`catalogue_session_status` reports `authenticatedOnce=false` and reopening the desktop
+prompts for sign-in. Logout clears the identity file shared by email in
+`crates/server/src/auth.rs`. To pass, A must keep its identity, project access
+and media previews across desktop and server restarts. B must get HTTP 401
+for protected requests before and after restart. Repeat with logout order
+reversed. Ordinary desktop relaunch without a parallel logout passed.
+
+**Tasks 01, 03, 05 and 10.** Built x64 NSIS 2.0.0-alpha.3 from `bd28d27`,
+then rebuilt with `78a10ac` to resolve media URLs using the current session.
+Final installer SHA-256 is `D9CB06C68EC9FFDF95140F5B44B79B82F718C1D363F4834F3DA6554E48A95246`.
+Deployed the five payload files in place and checked their hashes. The existing
+shortcut started stopped PostgreSQL, the pinned HTTPS server and the desktop.
+Admin and editor signed in. Switching editor → admin → editor hid the private
+project from admin and restored working photo and video thumbnails to editor.
+
+The installed HTTPS API indexed five local folders, applied the CSV review
+corrections and checked membership. The desktop exported Alex Rao before
+the thumbnail fix and Blair Chen after it. Each job copied five JPEGs and
+five shared clips across five shoot folders. All copies decoded and matched
+the expected SHA-256 values. All 20 originals stayed unchanged. Export to
+footage and unauthorized collection access were rejected. Desktop card ingest
+copied four simulated card files to C: and D: on different physical disks.
+Both sets matched the source hashes.
+
+This run excludes AI analysis (models absent), review performed entirely in
+the GUI, clean installation, real camera cards, NAS, macOS and a second PC.
+
 ### Task 01 evidence — Windows development build
 
 Release branch `codex/office-release`, source revision `f510f2c`, 11 December 2026. **Pending clean-client installation.**
