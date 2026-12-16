@@ -136,6 +136,39 @@ Branch `claude/server-office`, on top of `d648948`, 12 December 2026. **Code bui
 - To close 11, repeat the table on the office pair from task 02 and on a real NAS share, including a drive letter mapped to it. Run it on a macOS client: the macOS and Linux check has not been compiled yet. The later combined check above covers `b3sum --check` on the Windows fixture.
 - Limits. A RAID controller or a virtual machine can present one set of disks as two disk numbers, which the check accepts. One share under two server names is recognised by its volume serial, which a NAS may not report. The approval is a switch on the command line and is not recorded; task 12 should take it from the office configuration.
 
+### Tasks 13 and 14 evidence - Windows integration
+
+**16 December 2026.** On `codex/office-release`, commits `077502f` and
+`4d0df60` integrate Claude's backup and review-frame changes. The locked
+Windows workspace build, frontend build and Clippy with warnings denied
+passed. The locked workspace suite passed 648 tests with zero failures and
+seven ignored. Two of the seven passed separately using FFmpeg for proxy
+creation and frame decoding. Model, GStreamer, camera RAW and documentation
+checks remain outside this run.
+
+**13 - Backup and restore.** The command-line drill used the five-shoot
+fixture on isolated PostgreSQL 16. The test account file was supplied to
+the fixture library before backup. Backup took 0.30 seconds and restore
+into a new database and library took 0.53 seconds for 22 files (0.2 MB),
+schema version 9. The restored library had no session file. Both accounts
+signed in again using the pilot HTTPS certificate configured separately.
+All 20 media rows and five shoot memberships were present. A fresh export
+of Alex Rao produced ten files with matching SHA-256 hashes. FFmpeg decoded
+all ten and the 20 original hashes remained unchanged. The API test also
+checked editor data, thumbnail relocation, rejection of prior sessions and
+a second restore into an occupied destination.
+
+Repeat on a clean office host with a fresh client and representative data.
+Record recovery time including reconnection of original footage, which is
+stored separately from the library backup.
+
+**14 - Review frames.** The API tests reassigned a video job from A to B.
+A's late frame and result returned HTTP 409. Only B's committed frame became
+visible and a repeated delivery preserved one result and completion time.
+The locking test verified that reassignment waits for staging to finish.
+Repeat with a separate worker machine. Cache publication still follows the
+database commit, leaving a crash window during that final copy.
+
 ### Foundation and office service
 
 | ID | Depends on | Implementation task | Test that closes the blocker |
