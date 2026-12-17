@@ -935,11 +935,13 @@ pub fn approve_catalogue_library(
 }
 
 pub fn list_loaded_catalogues(ctx: &Ctx) -> Result<Vec<LoadedCatalogueInfo>> {
+    let prefix = ctx.session.scope.as_deref().map(|scope| format!("{scope}|"));
     ctx.state
         .loaded_catalogues
         .lock()
-        .values()
-        .map(|catalogue| {
+        .iter()
+        .filter(|(key, _)| prefix.as_ref().is_none_or(|p| key.starts_with(p.as_str())))
+        .map(|(_, catalogue)| {
             loaded_info(
                 &ctx.state,
                 &catalogue.package_id,

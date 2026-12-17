@@ -288,15 +288,16 @@ async fn require_api_version(request: Request, next: Next) -> Response {
 // --- the command surface --------------------------------------------------------
 
 /// The context for one request.
-fn ctx_for(state: &ServerState, session: Option<&SessionRecord>, email_hint: Option<&str>) -> Ctx {
+fn ctx_for(state: &ServerState, command: &str, session: Option<&SessionRecord>, email_hint: Option<&str>) -> Ctx {
     Ctx {
         state: Arc::clone(&state.core),
         sink: Arc::clone(&state.sink),
         session: Session {
             user: session.map(SessionRecord::user),
-            scope: session.map(|s| s.account_id.clone()),
+            // Two clients of the same account open and close catalogues independently.
+            scope: session.map(|s| s.token_hash.clone()),
         },
-        identity: auth::store_for_request(&state.auth_dir, session, email_hint),
+        identity: auth::store_for_request(&state.auth_dir, command, session, email_hint),
     }
 }
 
@@ -359,7 +360,7 @@ async fn invoke(
     // A sign-in has no session yet; its identity store is bound to the
     // account it is signing in.
     let email_hint = args.get("email").and_then(|v| v.as_str()).map(str::to_string);
-    let ctx = ctx_for(&state, session.as_ref(), email_hint.as_deref());
+    let ctx = ctx_for(&state, &command, session.as_ref(), email_hint.as_deref());
 
     if ADMIN_COMMANDS.contains(&command.as_str()) {
         let check = ctx.clone();

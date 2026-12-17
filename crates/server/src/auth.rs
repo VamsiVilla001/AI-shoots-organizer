@@ -288,11 +288,22 @@ impl IdentityStore for FileIdentityStore {
     }
 }
 
-/// An identity store for a caller that has not signed in and therefore has
-/// nothing to load, but which a sign-in may write into once it knows the
-/// email. The dispatcher binds this from the request body for sign-in calls.
-pub fn store_for_request(auth_dir: &Path, session: Option<&SessionRecord>, email_hint: Option<&str>) -> Arc<dyn IdentityStore> {
-    match session.map(|s| s.email.as_str()).or(email_hint) {
+/// Only authentication commands can select an account by email. A logout
+/// revokes the presented token in invoke(), never the shared device keypair.
+/// Give the core no identity to clear, even on the last logout, so a racing
+/// sign-in cannot lose its keys. Standalone desktop logout is unchanged.
+pub fn store_for_request(
+    auth_dir: &Path,
+    command: &str,
+    session: Option<&SessionRecord>,
+    email_hint: Option<&str>,
+) -> Arc<dyn IdentityStore> {
+    let email = match command {
+        "sign_out_skwad" | "clear_authenticated_session" => None,
+        "sign_in_skwad" | "change_initial_password" => email_hint,
+        _ => session.map(|s| s.email.as_str()),
+    };
+    match email {
         Some(email) => Arc::new(FileIdentityStore::for_email(auth_dir, email)),
         None => Arc::new(skwad_app_core::api::NoIdentity),
     }
@@ -416,12 +427,8 @@ mod tests {
         assert_eq!(presented_token(&none), None);
     }
 
-    #[test]
-    fn identities_are_kept_per_account_and_never_named_by_email() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = FileIdentityStore::for_email(dir.path(), "Person@Example.com");
-        assert!(store.load().is_err(), "nothing yet");
-        let identity = StoredIdentity {
+    fn test_identity() -> StoredIdentity {
+        StoredIdentity {
             account_id: "acct".into(),
             email: "person@example.com".into(),
             display_name: "Person".into(),
@@ -433,7 +440,47 @@ mod tests {
             device_private_key: "priv".into(),
             device_public_key: "pub".into(),
             trusted_signing_keys: Default::default(),
-        };
+        }
+    }
+
+    #[test]
+    fn logout_preserves_the_other_session_and_device_key_after_reopen() {
+        for (logout, index) in [("sign_out_skwad", 0), ("clear_authenticated_session", 1)] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path();
+            let ttl = Duration::from_secs(3600);
+            let sessions = SessionStore::open(path, ttl).unwrap();
+            let identity = test_identity();
+            let email = Some(identity.email.as_str());
+            store_for_request(path, "sign_in_skwad", None, email).save(&identity).unwrap();
+            let issue = || {
+                let mut account = user(&identity.email);
+                account.account_id = identity.account_id.clone();
+                sessions.create(account).unwrap()
+            };
+            let tokens = [issue(), issue()];
+            let leaving = sessions.resolve(&tokens[index]).unwrap();
+            store_for_request(path, logout, Some(&leaving), email).clear().unwrap();
+            sessions.revoke(&leaving.token_hash).unwrap();
+            let check = |store: &SessionStore| {
+                assert!(store.resolve(&tokens[index]).is_none());
+                let active = store.resolve(&tokens[1 - index]).unwrap();
+                let status = "catalogue_session_status";
+                let saved = store_for_request(path, status, Some(&active), None).load().unwrap();
+                assert_eq!(saved.device_key_id, identity.device_key_id);
+                assert!(store_for_request(path, status, None, email).load().is_err());
+            };
+            check(&sessions);
+            check(&SessionStore::open(path, ttl).unwrap());
+        }
+    }
+
+    #[test]
+    fn identities_are_kept_per_account_and_never_named_by_email() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = FileIdentityStore::for_email(dir.path(), "Person@Example.com");
+        assert!(store.load().is_err(), "nothing yet");
+        let identity = test_identity();
         store.save(&identity).unwrap();
         let same_person = FileIdentityStore::for_email(dir.path(), "  person@example.com ");
         assert_eq!(same_person.load().unwrap().device_key_id, "k");
