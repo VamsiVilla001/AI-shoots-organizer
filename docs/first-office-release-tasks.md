@@ -6,16 +6,31 @@ For each applicable task, record the release commit or installer version, enviro
 
 **Development setup, 11 December 2026.** Use this Windows PC, disposable accounts and local fixture folders while the office has no separate server or users. Use distinct folders for originals, incoming card copies and exports. Windows and macOS are the intended client platforms. Windows, macOS and Linux are candidate server hosts, with Windows built and tested first. Platform qualification, real share permissions, independent card storage and clean-client installation require separate evidence before rollout.
 
-### Installed Windows pilot â€” 16 December 2026
+### Installed Windows pilot — 17 December 2026
 
-**Rollout blocked on Task 04.** Open two sessions A and B for the same editor.
-Sign out B. A still gets HTTP 200 for `list_shoots`, but
-`catalogue_session_status` reports `authenticatedOnce=false` and reopening the desktop
-prompts for sign-in. Logout clears the identity file shared by email in
-`crates/server/src/auth.rs`. To pass, A must keep its identity, project access
-and media previews across desktop and server restarts. B must get HTTP 401
-for protected requests before and after restart. Repeat with logout order
-reversed. Ordinary desktop relaunch without a parallel logout passed.
+**Task 04 concurrent logout passed on this PC.** Release commit `88c3a58`
+keeps the account's device keys when a session ends. Each session has its
+own open catalogues. The previous build deleted the shared identity and
+prompted the other client to sign in again on relaunch.
+
+The x64 package retained version 2.0.0-alpha.3. Its SHA-256 is
+`5513399A4B7C28DFE7DE57E5764BCDBFDBC31DC09D66D1526825AE021CCE426F`.
+All five installed files matched the package. The isolated PostgreSQL
+workspace run passed 649 tests with seven ignored and zero failures.
+
+1. Open two HTTPS sessions for the same editor. Sign out the newer session,
+   then repeat with a fresh pair and sign out the older session. Run both
+   orders for `sign_out_skwad` and `clear_authenticated_session`.
+2. Before and after restarting the server, verify all four survivors retain
+   the same device key ID, private five-shoot project and matching photo and
+   video thumbnails. Verify each revoked token returns HTTP 401 for identity,
+   projects, shoots and thumbnails. All four cases passed.
+3. Sign out the survivors and restart the server again. All eight tokens
+   still returned HTTP 401. A separate desktop session on the same account
+   reopened the private project and rendered both previews without signing
+   in again after desktop relaunch.
+
+### Earlier Windows pilot — 16 December 2026
 
 **Tasks 01, 03, 05 and 10.** Built x64 NSIS 2.0.0-alpha.3 from `bd28d27`,
 then rebuilt with `78a10ac` to resolve media URLs using the current session.
