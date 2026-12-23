@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { useUnsavedGuard } from '../routeHooks'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ProfileUpdate } from '@skwad/shared-types'
 import * as api from '../api'
@@ -31,6 +32,8 @@ export function ProfileScreen() {
       bio: profile.data.bio,
     })
   }, [profile.data])
+
+  useUnsavedGuard(Boolean(profile.data && (['displayName', 'avatarUrl', 'jobTitle', 'organisation', 'location', 'bio'] as const).some(key => form[key] !== profile.data![key])))
 
   const save = useMutation({
     mutationFn: () => api.updateUserProfile(form),

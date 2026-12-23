@@ -266,12 +266,14 @@ macro_rules! command_registry {
             // --- shoots --------------------------------------------------
             list_shoots() -> Vec<ShootSummary> = $crate::api::commands::list_shoots;
             get_shoot(shoot_id: i64) -> Option<ShootSummary> = $crate::api::commands::get_shoot;
-            create_shoot(name: String, source_path: String, ingest_batch_id: Option<String>) -> Shoot = $crate::api::commands::create_shoot;
+            create_shoot(name: String, source_path: String, ingest_batch_id: Option<String>, hold_analysis: Option<bool>) -> Shoot = $crate::api::commands::create_shoot;
             rename_shoot(shoot_id: i64, name: String) -> () = $crate::api::commands::rename_shoot;
             delete_shoot_index(shoot_id: i64) -> () = $crate::api::commands::delete_shoot_index;
             clear_selected_scanned_data(shoot_ids: Vec<i64>) -> usize = $crate::api::commands::clear_selected_scanned_data;
             clear_scanned_data() -> usize = $crate::api::commands::clear_scanned_data;
             resume_processing(shoot_id: i64) -> usize = $crate::api::commands::resume_processing;
+            start_processing(shoot_id: i64) -> usize = $crate::api::commands::start_processing;
+            connect_share(host: String, share: String, username: String, password: String) -> bool = $crate::api::commands::connect_share;
             pause_processing(shoot_id: i64, paused: bool) -> bool = $crate::api::commands::pause_processing;
             cancel_processing(shoot_id: i64) -> usize = $crate::api::commands::cancel_processing;
             reanalyse_shoot(shoot_id: i64) -> usize = $crate::api::commands::reanalyse_shoot;

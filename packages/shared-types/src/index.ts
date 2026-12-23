@@ -887,6 +887,14 @@ export interface JobFailedEvent {
   error: string
 }
 
+/** `skwad://share-login-needed` and `skwad://share-connected`. */
+export interface ShareLoginEvent {
+  host: string
+  share: string
+  /** The shoot whose file failed; null when the share was just connected. */
+  shootId: number | null
+}
+
 export interface ExportProgressEvent {
   exportId: number
   shootId: number

@@ -8,6 +8,7 @@
  * everything it was on, which the confirmation says.
  */
 
+import { confirmAction } from './ConfirmHost'
 import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { TagSummary, TaxonomyPreview } from '@skwad/shared-types'
@@ -200,13 +201,13 @@ export function TaxonomyManager() {
             tag={tag}
             onRename={(name) => rename.mutate({ tagId: tag.id, name })}
             onAddValue={(value) => save.mutate({ name: tag.name, values: [value] })}
-            onRemoveValue={(valueId, value, uses) => {
-              if (uses === 0 || window.confirm(`Remove “${value}” from ${tag.name}? It is on ${uses} item${uses === 1 ? '' : 's'}, which will lose it.`))
+            onRemoveValue={async (valueId, value, uses) => {
+              if (uses === 0 || await confirmAction(`Remove “${value}” from ${tag.name}? It is on ${uses} item${uses === 1 ? '' : 's'}, which will lose it.`, 'Remove value'))
                 removeValue.mutate(valueId)
             }}
-            onRemove={() => {
+            onRemove={async () => {
               const uses = tag.values.reduce((n, v) => n + v.uses, 0)
-              if (window.confirm(`Delete the tag “${tag.name}” and its ${tag.values.length} value${tag.values.length === 1 ? '' : 's'}?${uses ? ` ${uses} item${uses === 1 ? '' : 's'} will lose it.` : ''}`))
+              if (await confirmAction(`Delete the tag “${tag.name}” and its ${tag.values.length} value${tag.values.length === 1 ? '' : 's'}?${uses ? ` ${uses} item${uses === 1 ? '' : 's'} will lose it.` : ''}`, 'Delete tag'))
                 removeTag.mutate(tag.id)
             }}
           />

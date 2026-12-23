@@ -185,8 +185,10 @@ export const replaceProjectMembers = (projectId: string, members: ProjectMember[
 
 export const listShoots = () => call<ShootSummary[]>('list_shoots')
 export const getShoot = (shootId: number) => call<ShootSummary | null>('get_shoot', { shootId })
-export const createShoot = (name: string, sourcePath: string, ingestBatchId?: string) =>
-  call<Shoot>('create_shoot', { name, sourcePath, ingestBatchId: ingestBatchId ?? null })
+export const createShoot = (name: string, sourcePath: string, ingestBatchId?: string, holdAnalysis = false) =>
+  call<Shoot>('create_shoot', { name, sourcePath, ingestBatchId: ingestBatchId ?? null, holdAnalysis })
+/** Starts face analysis for a folder that was added to wait ("Loaded media"). */
+export const startProcessing = (shootId: number) => call<number>('start_processing', { shootId })
 
 // --- card import (this machine copies the card; the server makes the shoot) -----
 
@@ -208,6 +210,9 @@ export const clearSelectedScannedData = (shootIds: number[]) =>
   call<number>('clear_selected_scanned_data', { shootIds })
 export const clearScannedData = () => call<number>('clear_scanned_data')
 export const resumeProcessing = (shootId: number) => call<number>('resume_processing', { shootId })
+/** Signs the server in to a NAS share; true when Windows also saved the login. */
+export const connectShare = (host: string, share: string, username: string, password: string) =>
+  call<boolean>('connect_share', { host, share, username, password })
 export const pauseProcessing = (shootId: number, paused: boolean) =>
   call<boolean>('pause_processing', { shootId, paused })
 export const cancelProcessing = (shootId: number) => call<number>('cancel_processing', { shootId })

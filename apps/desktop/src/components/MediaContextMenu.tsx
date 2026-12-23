@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useMenuKeys } from './useMenuKeys'
 import type { Media, MediaPickState } from '@skwad/shared-types'
 
 /**
@@ -26,20 +26,16 @@ export function MediaContextMenu({ media, x, y, onClose, onOpen, onShowFolder, o
   /** How many files the Cut/Copy would take — the click target may be one of many selected. */
   clipboardCount?: number
 }) {
-  useEffect(() => {
-    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose() }
-    document.addEventListener('keydown', close)
-    return () => document.removeEventListener('keydown', close)
-  }, [onClose])
+  const menu = useMenuKeys<HTMLDivElement>(onClose)
   const left = Math.min(x, window.innerWidth - 230)
   const top = Math.min(y, window.innerHeight - 300)
   const run = (action: () => void) => { onClose(); action() }
   return (
     <div className="pw-context-layer" onClick={onClose} onContextMenu={event => { event.preventDefault(); onClose() }}>
-      <div className="pw-context-menu" role="menu" aria-label={`${media.filename} actions`} style={{ left, top }} onClick={event => event.stopPropagation()}>
+      <div ref={menu} className="pw-context-menu" role="menu" aria-label={`${media.filename} actions`} style={{ left, top }} onClick={event => event.stopPropagation()}>
         <strong>{media.filename}</strong>
-        {onOpen && <button autoFocus role="menuitem" onClick={() => run(onOpen)}>Open</button>}
-        <button role="menuitem" onClick={() => run(onShowFolder)}>Show in folder</button>
+        {onOpen && <button role="menuitem" onClick={() => run(onOpen)}>Preview</button>}
+        <button role="menuitem" onClick={() => run(onShowFolder)}>Show on disk</button>
         {onClipboard && <>
           <button role="menuitem" onClick={() => run(() => onClipboard('copy'))}>Copy{clipboardCount && clipboardCount > 1 ? ` ${clipboardCount} files` : ''}</button>
           {canCut && <button role="menuitem" onClick={() => run(() => onClipboard('cut'))}>Cut{clipboardCount && clipboardCount > 1 ? ` ${clipboardCount} files` : ''}</button>}

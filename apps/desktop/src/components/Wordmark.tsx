@@ -1,6 +1,9 @@
 /**
  * The SKWAD lockup used in the sidebars and on the sign-in screen.
  *
+ * The app icon (`app-icon.svg`) sits to the left of the wordmark, which keeps
+ * "Media Organiser" below it.
+ *
  * Two rules from the brand system shape this component:
  *
  * - **Always the drawn files — never rebuild, re-space or recolour.** So the
@@ -10,10 +13,8 @@
  *   Organiser" is therefore set apart as mono microcopy under the wordmark's
  *   clearspace, not welded into a custom lockup.
  *
- * The descriptor is sized so its measured width matches the wordmark's: 11px
- * JetBrains Mono at 0.1em tracking across "MEDIA ORGANISER" comes to the same
- * width as a 124px wordmark, which is why those two numbers appear together in
- * the stylesheet.
+ * The descriptor's size follows the wordmark's width, so the two keep matching
+ * edges at every size (see the stylesheet).
  */
 
 import { useUi } from '../store'
@@ -27,8 +28,11 @@ export function Wordmark({ label = 'Media Organiser', className }: { label?: str
 
   return (
     <div className={className ? `wordmark ${className}` : 'wordmark'}>
-      <img src={`/logo/${file}`} alt="SKWAD" />
-      {label && <span className="wordmark-label">{label}</span>}
+      <img className="wordmark-mark" src="/logo/app-icon.svg" alt="" />
+      <div className="wordmark-text">
+        <img src={`/logo/${file}`} alt="SKWAD" />
+        {label && <span className="wordmark-label">{label}</span>}
+      </div>
     </div>
   )
 }

@@ -12,6 +12,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { Face } from '@skwad/shared-types'
 import * as api from '../api'
 import { useUi } from '../store'
+import { FaceCrop } from './FaceCrop'
+import { NamePicker } from './NamePicker'
 
 export function FaceTagger(props: {
   face: Face
@@ -19,6 +21,12 @@ export function FaceTagger(props: {
   currentName: string | null
   mediaId: number
   onClose: () => void
+  /** Named: the viewer goes on to the next face without one. */
+  onNamed: () => void
+  /** Asked for by the person, so the field takes the keyboard. Otherwise it waits beside the picture. */
+  focus: boolean
+  /** Others in the picture still without a name, after this one. */
+  more: number
 }) {
   const [name, setName] = useState(props.currentName ?? '')
   const [error, setError] = useState<string | null>(null)
@@ -32,9 +40,10 @@ export function FaceTagger(props: {
   const [seen] = useState(props.face)
 
   useEffect(() => {
+    if (!props.focus) return
     inputRef.current?.focus()
     inputRef.current?.select()
-  }, [])
+  }, [props.focus])
 
   const refresh = async () => {
     // The face changed, so every derived view of it is stale: albums are
@@ -56,8 +65,8 @@ export function FaceTagger(props: {
 
   /** Names the face's person and gathers every known appearance into a group. */
   const tag = useMutation({
-    mutationFn: () => {
-      const trimmed = name.trim()
+    mutationFn: (chosen: string) => {
+      const trimmed = chosen.trim()
       if (!trimmed) throw new Error('type or choose a name first')
       return api.nameFace(seen, trimmed)
     },
@@ -74,7 +83,7 @@ export function FaceTagger(props: {
             ? `${result.person.name}: ${result.filesAdded} file(s) gathered into their group${newMatches}.`
             : `${result.person.name} named. Their group already contains every known appearance.`,
       })
-      props.onClose()
+      props.onNamed()
     },
     onError: (e) => setError(String(e instanceof Error ? e.message : e)),
   })
@@ -109,22 +118,11 @@ export function FaceTagger(props: {
       // The click that opened this must not also count as a click outside it.
       onClick={(e) => e.stopPropagation()}
     >
-      <div className="hint">Who is this?</div>
-      <input
-        ref={inputRef}
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && name.trim()) tag.mutate()
-          if (e.key === 'Escape') props.onClose()
-        }}
-        placeholder="Player name"
-        list="tagger-players"
-        spellCheck={false}
-      />
-      <datalist id="tagger-players">
-        {people.data?.map((person) => <option key={person.id} value={person.name} />)}
-      </datalist>
+      <div className="face-tagger-head">
+        <span className="person-face"><FaceCrop mediaId={props.mediaId} bbox={props.face.bbox} frameTime={props.face.frameTime} /></span>
+        <span><strong>{props.currentName ? `Is this ${props.currentName}?` : 'Who is this?'}</strong><small>{props.currentName ? 'Type the right name, or pick someone.' : props.more > 0 ? `Type a name or pick someone. ${props.more} more in this photo after this.` : 'Type a name or pick someone already named.'}</small></span>
+      </div>
+      <NamePicker inputRef={inputRef} label="Name of this person" value={name} onChange={setName} disabled={tag.isPending} people={people.data ?? []} onCommit={(chosen) => tag.mutate(chosen)} />
 
       {error && <div style={{ color: 'var(--danger)', fontSize: 12 }}>{error}</div>}
 
@@ -133,24 +131,23 @@ export function FaceTagger(props: {
           className="small primary"
           disabled={busy || !name.trim()}
           title="Name this person and gather every known appearance into their group"
-          onClick={() => tag.mutate()}
+          onClick={() => tag.mutate(name)}
         >
-          {tag.isPending ? 'Gathering…' : 'Name & group'}
+          {tag.isPending ? 'Gathering…' : 'Save name'}
         </button>
-      </div>
-
-      <div className="face-tagger-actions">
         {props.face.personId != null && (
-          <button className="small" disabled={busy} onClick={() => clear.mutate()}>
+          <button className="small" disabled={busy} title="Take the name off this face" onClick={() => clear.mutate()}>
             Wrong person
           </button>
         )}
-        <button className="small danger" disabled={busy} onClick={() => notAFace.mutate()}>
+        <button className="small quiet" disabled={busy} title="A poster, a screen or a blur" onClick={() => notAFace.mutate()}>
           Not a face
         </button>
-        <button className="small" disabled={busy} onClick={props.onClose}>
-          Cancel
-        </button>
+        {props.focus && (
+          <button className="small" disabled={busy} onClick={props.onClose}>
+            Cancel
+          </button>
+        )}
       </div>
     </div>
   )

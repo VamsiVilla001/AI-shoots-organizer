@@ -14,6 +14,8 @@
 
 import { invoke, isTauri as tauriDetected } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { version as CLIENT_VERSION } from '../package.json'
+import { versionGap, type VersionGap } from './version'
 
 /** The API contract version this bundle speaks; the server checks it. */
 export const API_VERSION = 1
@@ -282,9 +284,20 @@ export function createHttpTransport(initial: HttpConnection, local?: Transport):
   const ensureStream = () => {
     if (source || !connection.token) return
     source = new EventSource(streamUrl(), { withCredentials: true })
+    let interrupted = false
     source.onerror = () => {
       // The browser reconnects on its own; a log line is enough.
+      interrupted = true
       console.warn('event stream interrupted; the browser will retry')
+    }
+    // Back after a gap: the server may have been updated meanwhile.
+    source.onopen = () => {
+      if (!interrupted) return
+      interrupted = false
+      fetch(url('/health'), { credentials: 'include' })
+        .then((response) => response.json())
+        .then((health: { version?: string }) => noteServerVersion(health.version))
+        .catch(() => undefined)
     }
     for (const name of handlers.keys()) attach(name)
   }
@@ -442,6 +455,28 @@ export function activeKind(): 'tauri' | 'http' | null {
   return active?.kind ?? null
 }
 
+/** How this app's build differs from its server's, if it does. */
+let gap: VersionGap | null = null
+const gapWatchers = new Set<() => void>()
+
+export function serverVersionGap() {
+  return gap
+}
+
+export function watchVersionGap(listener: () => void) {
+  gapWatchers.add(listener)
+  return () => {
+    gapWatchers.delete(listener)
+  }
+}
+
+function noteServerVersion(server: string | undefined) {
+  const next = versionGap(CLIENT_VERSION, server)
+  if (next?.server === gap?.server && next?.kind === gap?.kind) return
+  gap = next
+  for (const listener of gapWatchers) listener()
+}
+
 /** Why a client installation could not reach its server at boot, if it could not. */
 let clientProblem: { serverUrl: string; message: string } | null = null
 
@@ -509,7 +544,8 @@ export async function connectToServer(
       explained ?? `nothing answered at ${server ?? (trimmed || 'this origin')} — check the address and that the server is running`,
     )
   }
-  const health = (await response.json()) as { apiVersion?: number }
+  const health = (await response.json()) as { apiVersion?: number; version?: string }
+  noteServerVersion(health.version)
   if (health.apiVersion !== API_VERSION) {
     throw new VersionMismatch(
       `the server at ${trimmed || 'this origin'} speaks API version ${health.apiVersion ?? '?'}; this client speaks ${API_VERSION}`,

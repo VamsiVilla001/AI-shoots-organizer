@@ -5,11 +5,15 @@
  */
 
 import { create } from 'zustand'
-import type { ExportProgressEvent, Media, NoticeEvent, ProgressEvent } from '@skwad/shared-types'
+import type { ExportProgressEvent, Media, NoticeEvent, ProgressEvent, ShareLoginEvent } from '@skwad/shared-types'
+import { closePreview, currentHash, go, openPreview, parseHash } from './route'
 
 export type Screen = 'shoots' | 'groups' | 'players' | 'albums' | 'review' | 'export' | 'catalogues' | 'profile' | 'admin' | 'settings'
 
-export interface Notice extends NoticeEvent {
+/** A notice may carry the address of what it is about. */
+export type LocalNotice = NoticeEvent & { to?: string }
+
+export interface Notice extends LocalNotice {
   id: number
 }
 
@@ -78,30 +82,60 @@ interface UiState {
   /** Person ids handed from Albums to the Export screen; null means no filter. */
   exportPersonIds: number[] | null
   notices: Notice[]
-  /** Media id open in the viewer overlay, if any. */
-  viewerMediaId: number | null
   /** Open videos on analysed sample frames instead of loading the original stream. */
   viewerPreferVideoFaces: boolean
+  viewerIds: number[]
+  /** A NAS share the server needs a login for, and the shoots waiting on it. */
+  shareLogin: { host: string; share: string; shootIds: number[] } | null
+  /** Shares whose login popup was put off; asked again after a reload. */
+  sharesPutOff: string[]
 
   toggleTheme: () => void
   navigate: (screen: Screen) => void
   openExport: (personIds: number[]) => void
-  openShoot: (shootId: number, screen?: Screen) => void
   setProgress: (event: ProgressEvent) => void
   setExportProgress: (event: ExportProgressEvent | null) => void
   setCollectionExport: (job: CollectionExportJob | null) => void
   setClipboard: (clipboard: WorkspaceClipboard | null) => void
   setPendingCollectionTag: (pending: { tag: string | null; value: string } | null) => void
-  pushNotice: (notice: NoticeEvent) => void
+  pushNotice: (notice: LocalNotice) => void
   dismissNotice: (id: number) => void
-  openViewer: (mediaId: number, preferVideoFaces?: boolean) => void
+  askShareLogin: (event: ShareLoginEvent) => void
+  /** Closes the popup; `putOff` keeps it from coming back for that share. */
+  closeShareLogin: (putOff: boolean) => void
+  /** Another person connected this share: close its popup if it is open. */
+  shareConnected: (event: ShareLoginEvent) => void
+  /** `ids` is the list on screen, so the viewer can step through it. */
+  openViewer: (mediaId: number, preferVideoFaces?: boolean, ids?: number[]) => void
   closeViewer: () => void
   resetWorkspace: () => void
 }
 
+/** Where on screen the clicked thumbnail was, so the picture can grow out of it. Read once. */
+let viewerOrigin: DOMRect | null = null
+export function takeViewerOrigin() {
+  const origin = viewerOrigin
+  viewerOrigin = null
+  return origin
+}
+
 let noticeCounter = 0
 
-export const useUi = create<UiState>((set) => ({
+/** What opened the preview, so closing it puts the keyboard back there. */
+let viewerOpener: HTMLElement | null = null
+export function returnViewerFocus() {
+  // Stepping to the next photo also ends one viewer and starts another.
+  if (parseHash(currentHash()).query.has('preview')) return
+  // The whole window went full screen, so that stepping between photos keeps it; closing ends it.
+  if (document.fullscreenElement) void document.exitFullscreen().catch(() => {})
+  if (viewerOpener?.isConnected) viewerOpener.focus()
+  else document.querySelector<HTMLElement>('.pw-main')?.focus()
+  viewerOpener = null
+}
+
+const shareKey = (share: { host: string; share: string }) => `${share.host}\\${share.share}`.toLowerCase()
+
+export const useUi = create<UiState>((set, get) => ({
   screen: 'shoots',
   theme: initialTheme(),
   activeShootId: null,
@@ -112,8 +146,9 @@ export const useUi = create<UiState>((set) => ({
   pendingCollectionTag: null,
   exportPersonIds: null,
   notices: [],
-  viewerMediaId: null,
   viewerPreferVideoFaces: false,
+  shareLogin: null,
+  sharesPutOff: [],
 
   toggleTheme: () =>
     set((state) => {
@@ -126,18 +161,18 @@ export const useUi = create<UiState>((set) => ({
       return { theme: next }
     }),
 
-  navigate: (screen) =>
-    set({
-      screen,
-      // Opening Export from the sidebar means a fresh, unfiltered export.
-      ...(screen === 'export' ? { exportPersonIds: null } : {}),
-    }),
+  // The sorting screens ask to move by screen name; the address is what moves.
+  navigate: (screen) => {
+    const shootId = get().activeShootId
+    if (shootId === null) return
+    if (screen === 'export') go({ name: 'tag', shootId, step: 'export' })
+    else if (screen === 'groups') go({ name: 'tag', shootId, step: 'grouping' })
+  },
 
-  openExport: (personIds) => set({ screen: 'export', exportPersonIds: [...personIds] }),
-
-  // Opening a shoot lands on sorting: that is the job the app exists for.
-  openShoot: (shootId, screen = 'groups') =>
-    set({ activeShootId: shootId, screen, exportPersonIds: null }),
+  openExport: (personIds) => {
+    const shootId = get().activeShootId
+    if (shootId !== null) go({ name: 'tag', shootId, step: 'export' }, { query: { people: personIds.join(',') } })
+  },
 
   setProgress: (event) =>
     set((state) => ({ progress: { ...state.progress, [event.shootId]: event } })),
@@ -160,8 +195,40 @@ export const useUi = create<UiState>((set) => ({
 
   dismissNotice: (id) => set((state) => ({ notices: state.notices.filter((n) => n.id !== id) })),
 
-  openViewer: (mediaId, preferVideoFaces = false) => set({ viewerMediaId: mediaId, viewerPreferVideoFaces: preferVideoFaces }),
-  closeViewer: () => set({ viewerMediaId: null, viewerPreferVideoFaces: false }),
+  askShareLogin: (event) =>
+    set((state) => {
+      const key = shareKey(event)
+      if (state.sharesPutOff.includes(key)) return {}
+      const open = state.shareLogin && shareKey(state.shareLogin) === key ? state.shareLogin : null
+      // One popup at a time; a second share waits for its next failure.
+      if (state.shareLogin && !open) return {}
+      const shootIds = [...(open?.shootIds ?? [])]
+      if (event.shootId !== null && !shootIds.includes(event.shootId)) shootIds.push(event.shootId)
+      return { shareLogin: { host: event.host, share: event.share, shootIds } }
+    }),
+
+  closeShareLogin: (putOff) =>
+    set((state) => ({
+      shareLogin: null,
+      sharesPutOff: putOff && state.shareLogin ? [...state.sharesPutOff, shareKey(state.shareLogin)] : state.sharesPutOff,
+    })),
+
+  shareConnected: (event) =>
+    set((state) => ({
+      shareLogin: state.shareLogin && shareKey(state.shareLogin) === shareKey(event) ? null : state.shareLogin,
+      sharesPutOff: state.sharesPutOff.filter((key) => key !== shareKey(event)),
+    })),
+
+  viewerIds: [],
+  openViewer: (mediaId, preferVideoFaces = false, ids = []) => {
+    if (!parseHash(currentHash()).query.has('preview')) {
+      viewerOpener = document.activeElement as HTMLElement | null
+      viewerOrigin = viewerOpener?.querySelector('img')?.getBoundingClientRect() ?? null
+    }
+    set({ viewerPreferVideoFaces: preferVideoFaces, viewerIds: ids })
+    openPreview(mediaId)
+  },
+  closeViewer: closePreview,
   resetWorkspace: () =>
     set({
       screen: 'shoots',
@@ -170,7 +237,6 @@ export const useUi = create<UiState>((set) => ({
       exportProgress: null,
       collectionExport: null,
       exportPersonIds: null,
-      viewerMediaId: null,
       viewerPreferVideoFaces: false,
     }),
 }))

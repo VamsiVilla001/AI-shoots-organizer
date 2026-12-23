@@ -175,7 +175,9 @@ pub fn create_shoot(
     name: String,
     source_path: String,
     ingest_batch_id: Option<String>,
+    hold_analysis: Option<bool>,
 ) -> Result<Shoot> {
+    let hold = hold_analysis.unwrap_or(false);
     let name = name.trim().to_string();
     if name.is_empty() {
         return Err(err("give the shoot a name"));
@@ -192,6 +194,9 @@ pub fn create_shoot(
             let (shoot, made) = ctx.state.db.transaction(|conn| {
                 let (shoot, made) = shoots::create_for_batch(conn, &name, &source_path, batch)?;
                 if made {
+                    if hold {
+                        stages::hold_analysis_in(conn, shoot.id)?;
+                    }
                     jobs::enqueue(conn, shoot.id, JobKind::Scan, None, stages::priority::SCAN, None)?;
                 }
                 Ok((shoot, made))
@@ -202,10 +207,14 @@ pub fn create_shoot(
             shoot
         }
         None => {
-            let mut conn = ctx.state.db.conn()?;
-            let shoot = shoots::create(&mut conn, &name, &source_path)?;
-            jobs::enqueue(&mut conn, shoot.id, JobKind::Scan, None, stages::priority::SCAN, None)?;
-            shoot
+            ctx.state.db.transaction(|conn| {
+                let shoot = shoots::create(conn, &name, &source_path)?;
+                if hold {
+                    stages::hold_analysis_in(conn, shoot.id)?;
+                }
+                jobs::enqueue(conn, shoot.id, JobKind::Scan, None, stages::priority::SCAN, None)?;
+                Ok(shoot)
+            })?
         }
     };
 
@@ -366,6 +375,22 @@ pub fn clear_scanned_data(ctx: &Ctx) -> Result<usize> {
     Ok(removed)
 }
 
+/// Signs the machine that reads the files in to a NAS share and saves the
+/// login in Windows. The server checks first that the share holds one of its
+/// media folders (`confine::confine_share`). Returns whether the login was
+/// saved, or only works until Windows restarts.
+pub fn connect_share(ctx: &Ctx, host: String, share: String, username: String, password: String) -> Result<bool> {
+    crate::netshare::check_input(&host, &share, &username, &password).map_err(ApiError::bad_request)?;
+    let target = crate::netshare::ShareRef { host, share };
+    let saved = crate::netshare::connect(&target, username.trim(), &password).map_err(ApiError::bad_request)?;
+    events::emit(
+        ctx.sink.as_ref(),
+        events::SHARE_CONNECTED,
+        events::ShareLogin { host: target.host, share: target.share, shoot_id: None },
+    );
+    Ok(saved)
+}
+
 /// Re-scans the folder and queues anything unfinished — the "Resume
 /// Processing" action.
 pub fn resume_processing(
@@ -380,6 +405,19 @@ pub fn resume_processing(
 
     let queued = stages::queue_pending_work(&ctx.state.db, shoot_id)?;
     events::shoot_changed(ctx.sink.as_ref(), shoot_id, "resumed");
+    Ok(queued)
+}
+
+/// Starts the face analysis of a folder that was added to wait — the "Start
+/// processing" button on a loaded folder. Refused for any other folder.
+pub fn start_processing(ctx: &Ctx, shoot_id: i64) -> Result<usize> {
+    let queued = stages::start_held_analysis(&ctx.state.db, shoot_id).map_err(|e| match e {
+        stages::StageError::Other(message) => err(message),
+        other => other.into(),
+    })?;
+    ctx.state.resume_shoot(shoot_id);
+    ctx.state.set_paused(false);
+    events::shoot_changed(ctx.sink.as_ref(), shoot_id, "started");
     Ok(queued)
 }
 

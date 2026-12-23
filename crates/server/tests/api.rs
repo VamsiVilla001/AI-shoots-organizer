@@ -893,6 +893,24 @@ async fn wrong_passwords_are_cut_off_after_a_few_tries() {
     assert_eq!(sign_in(&h, "other@example.com", "another password").await.status(), StatusCode::OK);
 }
 
+/// A NAS login is handed to Windows only for a share that holds a media root,
+/// and only by somebody signed in. Neither refusal reaches Windows.
+#[tokio::test]
+async fn a_nas_login_is_refused_for_a_share_outside_the_media_roots() {
+    let h = harness();
+    add_user(&h, "editor@example.com", "correct horse battery", skwad_app_core::api::UserRole::Member);
+    let token = token_for(&h, "editor@example.com", "correct horse battery").await;
+    let login = serde_json::json!({ "host": "10.9.8.7", "share": "elsewhere", "username": "u", "password": "p" });
+
+    let anonymous = h.app.clone().oneshot(invoke("connect_share", login.clone(), None)).await.unwrap();
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+
+    let outside = h.app.clone().oneshot(invoke("connect_share", login, Some(&token))).await.unwrap();
+    assert_eq!(outside.status(), StatusCode::FORBIDDEN);
+    let message = body_json(outside).await["message"].as_str().unwrap().to_string();
+    assert!(message.contains(r"\\10.9.8.7\elsewhere"), "{message}");
+}
+
 /// Finding 3. The media roots confine the command, not only the picker.
 #[tokio::test]
 async fn a_shoot_cannot_be_made_from_a_folder_outside_the_media_roots() {
@@ -998,6 +1016,29 @@ async fn a_card_batch_asked_for_twice_is_one_shoot_with_one_scan() {
     let (status, other) = call(&h, "create_shoot", by_hand, &token).await;
     assert_eq!(status, StatusCode::OK, "{other}");
     assert_ne!(other["id"], first["id"]);
+}
+
+/// The Start button on a loaded folder is only for a folder that is waiting.
+#[tokio::test]
+async fn start_processing_needs_a_session_and_a_folder_that_is_waiting() {
+    let h = harness();
+    add_user(&h, "editor@example.com", "correct horse battery", skwad_app_core::api::UserRole::Member);
+    let token = token_for(&h, "editor@example.com", "correct horse battery").await;
+
+    let folder = h.media_root().join("loaded");
+    std::fs::create_dir_all(&folder).unwrap();
+    // Made the way an older desktop makes it: no hold, so analysis is never waiting.
+    let by_hand = serde_json::json!({ "name": "Old way", "sourcePath": folder.to_string_lossy() });
+    let (status, shoot) = call(&h, "create_shoot", by_hand, &token).await;
+    assert_eq!(status, StatusCode::OK, "{shoot}");
+    let args = serde_json::json!({ "shootId": shoot["id"] });
+
+    let anonymous = h.app.clone().oneshot(invoke("start_processing", args.clone(), None)).await.unwrap();
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+
+    let (status, refused) = call(&h, "start_processing", args, &token).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(refused["message"].as_str().unwrap().contains("not waiting"), "{refused}");
 }
 
 fn get(uri: &str, token: &str) -> Request<Body> {
@@ -1525,6 +1566,49 @@ async fn a_stale_player_group_or_rating_is_refused_just_like_a_stale_face() {
     assert_eq!(status, StatusCode::PRECONDITION_FAILED);
     let (_, media) = call(&h, "get_media", serde_json::json!({ "mediaId": file }), &b).await;
     assert_eq!(media["rating"], 3, "A's rating survived");
+}
+
+#[tokio::test]
+async fn merging_two_players_keeps_their_photos_team_and_notes_and_refuses_an_old_picture_of_either() {
+    let h = harness();
+    add_user(&h, "editor@example.com", "correct horse battery", skwad_app_core::api::UserRole::Member);
+    let token = token_for(&h, "editor@example.com", "correct horse battery").await;
+    let (shoot, face, kept, gone) = seed_one_face(&h);
+    let (status, _) = h_assign(&h, face, gone, &token).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(&h, "update_person", serde_json::json!({ "personId": gone, "team": "Nova", "notes": "IGL" }), &token).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let revisions = |people: &serde_json::Value| {
+        let of = |id: i64| people.as_array().unwrap().iter().find(|p| p["id"] == id).unwrap()["editRevision"].as_i64().unwrap();
+        serde_json::json!([{ "kind": "person", "id": kept, "revision": of(kept) }, { "kind": "person", "id": gone, "revision": of(gone) }])
+    };
+    let (_, before) = call(&h, "list_people", serde_json::json!({ "shootId": null }), &token).await;
+    let old = revisions(&before);
+    // Someone changes the second player after the dialog was opened.
+    let (status, _) = call(&h, "update_person", serde_json::json!({ "personId": gone, "team": "Nova", "notes": "IGL since May" }), &token).await;
+    assert_eq!(status, StatusCode::OK);
+    let merge = |seen: serde_json::Value| serde_json::json!({ "targetId": kept, "sourceId": gone, "expectedRevisions": seen });
+    let (status, _) = call(&h, "merge_people", merge(old), &token).await;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED);
+
+    let (_, now) = call(&h, "list_people", serde_json::json!({ "shootId": null }), &token).await;
+    assert_eq!(now.as_array().unwrap().len(), 2, "the refused merge changed nothing");
+    let (status, moved) = call(&h, "merge_people", merge(revisions(&now)), &token).await;
+    assert_eq!((status, moved), (StatusCode::OK, serde_json::json!(1)));
+
+    let (_, after) = call(&h, "list_people", serde_json::json!({ "shootId": null }), &token).await;
+    let after = after.as_array().unwrap();
+    assert_eq!(after.len(), 1);
+    assert_eq!((&after[0]["name"], &after[0]["team"], &after[0]["notes"]), (&"Jonathan".into(), &"Nova".into(), &"IGL since May".into()));
+    assert_eq!(after[0]["mediaCount"], 1);
+    assert_eq!(face_as_seen(&h, &token, shoot, face).await["personId"], kept);
+}
+
+async fn h_assign(h: &Harness, face: i64, player: i64, token: &str) -> (StatusCode, serde_json::Value) {
+    let response = h.app.clone().oneshot(assign_with(face, player, None, token)).await.unwrap();
+    let status = response.status();
+    (status, body_json(response).await)
 }
 
 // --- task 08: which project a shoot belongs to is shared ---------------------

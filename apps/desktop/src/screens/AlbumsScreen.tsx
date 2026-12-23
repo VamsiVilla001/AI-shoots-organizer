@@ -596,7 +596,7 @@ function NameClusterModal({ cluster, onClose }: { cluster: ClusterSummary; onClo
         <div className="face-sample-strip">
           {samples.data?.map((face) => (
             <div key={face.id} className="face-sample" title={face.mediaFilename} style={{ width: 112, height: 112 }}>
-              <FaceCrop mediaId={face.mediaId} bbox={face.bbox} />
+              <FaceCrop mediaId={face.mediaId} bbox={face.bbox} frameTime={face.frameTime} />
             </div>
           ))}
         </div>

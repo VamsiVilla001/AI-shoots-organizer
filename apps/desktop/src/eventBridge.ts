@@ -12,6 +12,7 @@ import type {
   JobFailedEvent,
   NoticeEvent,
   ProgressEvent,
+  ShareLoginEvent,
   ShootChangedEvent,
 } from '@skwad/shared-types'
 import { useUi } from './store'
@@ -66,6 +67,14 @@ export async function startEventBridge(queryClient: QueryClient): Promise<() => 
           ? `${payload.kind} failed on ${payload.file}: ${payload.error}`
           : `${payload.kind} failed: ${payload.error}`,
       })
+    }),
+
+    listen<ShareLoginEvent>('skwad://share-login-needed', ({ payload }) => {
+      useUi.getState().askShareLogin(payload)
+    }),
+
+    listen<ShareLoginEvent>('skwad://share-connected', ({ payload }) => {
+      useUi.getState().shareConnected(payload)
     }),
 
     listen<ExportProgressEvent>('skwad://export-progress', ({ payload }) => {

@@ -6,6 +6,7 @@ import { onGuardedSave } from './api'
 import { restartEventBridge } from './eventBridge'
 import { bootTransport, transportReady } from './transport'
 import './styles.css'
+import './interactive.css'
 
 const queryClient = new QueryClient({
   defaultOptions: {

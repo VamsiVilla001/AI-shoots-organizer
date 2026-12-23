@@ -99,6 +99,26 @@ pub fn confine_arguments(
     Ok(())
 }
 
+/// `connect_share` hands a NAS password to Windows, so it is only for a share
+/// that holds one of this server's media folders: nobody can use the server
+/// to send a login to some other machine. The share is not opened here (it
+/// is the share that cannot be opened yet), only compared with the roots.
+pub fn confine_share(args: &Value, read: &Reach) -> Result<(), JailError> {
+    let text = |name: &str| args.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
+    let (host, share) = (text("host"), text("share"));
+    let shown = format!(r"\\{host}\{share}");
+    match read {
+        Reach::Anywhere => Ok(()),
+        Reach::Nowhere => Err(JailError::NoRoots),
+        Reach::Within(roots) => {
+            let held = roots
+                .iter()
+                .any(|root| skwad_app_core::netshare::share_holds_folder(&host, &share, &root.to_string_lossy()));
+            if held { Ok(()) } else { Err(JailError::Outside(shown)) }
+        }
+    }
+}
+
 /// The folders a reach allows, or `None` when it allows everything. A reach
 /// of nowhere is an empty list, which refuses every path.
 fn roots_of(reach: &Reach) -> Option<Vec<PathBuf>> {
@@ -262,6 +282,23 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_nas_login_is_only_sent_to_a_share_that_holds_a_media_root() {
+        let roots = Reach::Within(vec![
+            PathBuf::from(r"D:\footage"),
+            PathBuf::from(r"\\192.168.50.20\Media\Public\SKWAD QA 20261217"),
+        ]);
+        let ask = |host: &str, share: &str| json!({ "host": host, "share": share, "username": "u", "password": "p" });
+        assert!(confine_share(&ask("192.168.50.20", "Media"), &roots).is_ok());
+        assert!(confine_share(&ask("192.168.50.20", "media"), &roots).is_ok());
+        for (host, share) in [("192.168.50.20", "Other"), ("10.0.0.5", "Media"), ("", ""), ("D:", "footage")] {
+            let refused = confine_share(&ask(host, share), &roots);
+            assert!(matches!(refused, Err(JailError::Outside(_))), "{host} {share}: {refused:?}");
+        }
+        assert!(matches!(confine_share(&ask("192.168.50.20", "Media"), &Reach::Nowhere), Err(JailError::NoRoots)));
+        assert!(confine_share(&json!({}), &Reach::Within(vec![])).is_err());
     }
 
     #[test]

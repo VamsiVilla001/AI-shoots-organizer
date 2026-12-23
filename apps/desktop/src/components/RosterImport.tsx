@@ -8,6 +8,7 @@
  * Groups, which belong to a shoot rather than to a project.
  */
 
+import { confirmAction } from './ConfirmHost'
 import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { RosterPreview } from '@skwad/shared-types'
@@ -95,8 +96,8 @@ export function RosterImport({ compact = false }: { compact?: boolean }) {
         {loaded.sources.map((source) => <li key={source.source}>
           <span className="mono">{source.source}</span>
           <span className="hint">{source.entries} players</span>
-          <button type="button" disabled={remove.isPending} onClick={() => {
-            if (window.confirm(`Remove the roster from ${source.source}? Players already named keep their teams.`)) {
+          <button type="button" disabled={remove.isPending} onClick={async () => {
+            if (await confirmAction(`Remove the roster from ${source.source}? Players already named keep their teams.`, 'Remove roster')) {
               remove.mutate(source.source)
             }
           }}><Icon name="remove" />Remove</button>

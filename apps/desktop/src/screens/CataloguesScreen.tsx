@@ -9,6 +9,7 @@ export function CataloguesScreen() {
   const queryClient = useQueryClient()
   const pushNotice = useUi((state) => state.pushNotice)
   const activeShootId = useUi((state) => state.activeShootId)
+  const shoots = useQuery({ queryKey: ['shoots'], queryFn: api.listShoots })
   const [passphrase, setPassphrase] = useState('')
   const [selected, setSelected] = useState<{ packageId: string; revisionId: string } | null>(null)
   const [groupId, setGroupId] = useState<number | null>(null)
@@ -32,7 +33,7 @@ export function CataloguesScreen() {
 
   const publish = async () => {
     if (activeShootId === null) {
-      pushNotice({ level: 'warn', message: 'Open a shoot before publishing.' })
+      pushNotice({ level: 'warn', message: 'Choose a folder to publish.' })
       return
     }
     if (passphrase.length < 12) {
@@ -111,13 +112,14 @@ export function CataloguesScreen() {
   return <>
     <div className="workspace-header">
       <div><h1>Shared Catalogues</h1><p>Encrypted metadata only. Originals, thumbnails, face crops and embeddings stay local.</p></div>
-      <div className="actions"><button onClick={load}>Load .skwad</button><input ref={uploadInput} type="file" accept=".skwad" style={{ display: 'none' }} onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void loadUploaded(file) }} />{download && <a className="button" href={download} download>Download published catalogue</a>}<button className="primary" onClick={publish} disabled={activeShootId === null || !session.data?.authenticatedOnce}>Publish current shoot</button></div>
+      <div className="actions"><button onClick={load}>Load .skwad</button><input ref={uploadInput} type="file" accept=".skwad" style={{ display: 'none' }} onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void loadUploaded(file) }} />{download && <a className="button" href={download} download>Download published catalogue</a>}<button className="primary" onClick={publish} disabled={activeShootId === null || !session.data?.authenticatedOnce}>Publish folder</button></div>
     </div>
     <div className="settings-grid">
       <section className="card">
         <h2>Account & offline device</h2>
         <p>Authenticated as <strong>{session.data?.email || session.data?.accountId}</strong></p>
         <p className="hint mono">Device key: {session.data?.deviceKeyId}</p>
+        <label className="field"><span>Folder to publish</span><select value={activeShootId ?? ''} onChange={(event) => useUi.setState({ activeShootId: Number(event.target.value) || null })}><option value="">Choose a folder…</option>{shoots.data?.map((shoot) => <option key={shoot.id} value={shoot.id}>{shoot.name}</option>)}</select></label>
         <label className="field"><span>Offline passphrase</span><input type="password" value={passphrase} onChange={(event) => setPassphrase(event.target.value)} placeholder="Used for publish or fallback load" /><span className="hint">Never stored. Transfer it through a separate secure channel.</span></label>
       </section>
       <section className="card">

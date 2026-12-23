@@ -59,6 +59,11 @@
         padding: 10px 12px;
         border-bottom: 1px solid var(--border);
       }
+      .brand-lockup {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
       .brand-block {
         display: flex;
         flex-direction: column;
@@ -207,9 +212,12 @@
   </head>
   <body>
     <div id="toolbar">
-      <span class="brand-block">
-        <span class="brand">SKWAD Collections</span>
-        <span id="signedInAs"></span>
+      <span class="brand-lockup">
+        <img src="icons/panel@2x.png" alt="" width="23" height="23" />
+        <span class="brand-block">
+          <span class="brand">SKWAD Collections</span>
+          <span id="signedInAs"></span>
+        </span>
       </span>
       <button id="refresh">Refresh</button>
     </div>

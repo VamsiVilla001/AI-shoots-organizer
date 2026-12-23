@@ -3,6 +3,7 @@
  * sample and media counts and offers rename / merge / delete-recognition-data.
  */
 
+import { confirmAction } from '../components/ConfirmHost'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { PersonSummary } from '@skwad/shared-types'
@@ -10,6 +11,7 @@ import * as api from '../api'
 import { formatCount } from '../media'
 import { Modal } from '../components/Modal'
 import { useUi } from '../store'
+import { go } from '../route'
 
 export function PlayersScreen() {
   const people = useQuery({ queryKey: ['people'], queryFn: () => api.listPeople(null) })
@@ -48,6 +50,9 @@ export function PlayersScreen() {
                 samples · {formatCount(person.shootCount)} shoot{person.shootCount === 1 ? '' : 's'}
               </div>
             </div>
+            <button className="small" onClick={() => go({ name: 'person', personId: person.id })}>
+              See photos
+            </button>
             <button className="small" onClick={() => setEditing(person)}>
               Manage
             </button>
@@ -150,8 +155,8 @@ function ManagePlayerModal(props: {
           </select>
           <button
             disabled={!mergeTarget}
-            onClick={() => {
-              if (window.confirm(`Move every face of "${person.name}" onto the selected player and delete this profile?`))
+            onClick={async () => {
+              if (await confirmAction(`Move every face of "${person.name}" onto the selected player and delete this profile?`, 'Merge'))
                 merge.mutate()
             }}
           >
@@ -163,8 +168,8 @@ function ManagePlayerModal(props: {
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <button
           className="danger small"
-          onClick={() => {
-            if (window.confirm(`Delete recognition data for "${person.name}"?\nTheir faces return to the unknown pool; the profile is kept.`))
+          onClick={async () => {
+            if (await confirmAction(`Delete recognition data for "${person.name}"?\nTheir faces return to the unknown pool; the profile is kept.`, 'Delete recognition data'))
               clearRecognition.mutate()
           }}
         >
@@ -172,8 +177,8 @@ function ManagePlayerModal(props: {
         </button>
         <button
           className="danger small"
-          onClick={() => {
-            if (window.confirm(`Delete the player "${person.name}" entirely?`)) remove.mutate()
+          onClick={async () => {
+            if (await confirmAction(`Delete the player "${person.name}" entirely?`, 'Delete player')) remove.mutate()
           }}
         >
           Delete Player

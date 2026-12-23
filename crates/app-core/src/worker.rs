@@ -560,6 +560,17 @@ fn finish_job(app: &Arc<dyn ProgressSink>, context: &WorkerContext, job: &Job, o
         }
         JobOutcome::Failed(error) => {
             tracing::warn!(job = job.id, kind = %job.kind, error = %error, "job failed");
+            // A NAS that wants a login fails every file on it the same way;
+            // the app asks for the login once instead of only listing errors.
+            if let Some(share) = crate::netshare::login_failure(&error) {
+                if crate::netshare::announce(&share) {
+                    events::emit(
+                        app.as_ref(),
+                        events::SHARE_LOGIN_NEEDED,
+                        events::ShareLogin { host: share.host, share: share.share, shoot_id: Some(job.shoot_id) },
+                    );
+                }
+            }
 
             let state_after = source.fail(job, &error);
             if state_after.is_none() {

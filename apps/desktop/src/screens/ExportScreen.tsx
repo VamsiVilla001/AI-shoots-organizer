@@ -42,6 +42,8 @@ function ExportBody({ shootId, initialGroupIds }: { shootId: number; initialGrou
   const [destination, setDestination] = useState('')
   const [options, setOptions] = useState<ExportOptions>(() => ({
     ...DEFAULT_OPTIONS,
+    // Chosen people are folders of the recognised albums, not of the manual groups.
+    mode: exportPersonIds === null ? DEFAULT_OPTIONS.mode : 'aiAlbums',
     groupIds: initialGroupIds ?? null,
     personIds: exportPersonIds === null ? null : [...exportPersonIds],
     // A selection made on Albums should copy exactly those named groups.

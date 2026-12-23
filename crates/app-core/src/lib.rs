@@ -28,6 +28,7 @@ pub mod job_source;
 pub mod machine;
 pub mod media;
 pub mod models;
+pub mod netshare;
 pub mod paths;
 pub mod pipeline;
 pub mod progress;

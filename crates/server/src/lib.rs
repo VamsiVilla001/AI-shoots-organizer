@@ -337,6 +337,10 @@ async fn invoke(
         .await?;
     }
 
+    if command == "connect_share" {
+        confine::confine_share(&args, &state.config.read_reach())?;
+    }
+
     // Wrong passwords are counted per account by the core. This second count
     // is per network address, for one address trying a few passwords against
     // many accounts.

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SKWAD Media Organiser app icon: the SKWAD star on a folder. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <rect x="32" y="32" width="960" height="960" rx="216" fill="#131210"/>
+  <path fill="#95908a" d="M150 262a48 48 0 0 1 48-48h214l88 100h326a48 48 0 0 1 48 48v100H150z"/>
+  <rect x="150" y="354" width="724" height="456" rx="56" fill="#f4f2ee"/>
+  <path fill="#f15a29" transform="translate(250.68 321.19) scale(1.8438)" d="M248.03,123.83l-60.49-27.92-27.92-60.49h-35.8l-27.92,60.49-60.49,27.92v35.8l60.49,27.92,27.92,60.49h35.8l27.92-60.49,60.49-27.92v-35.8ZM212.6,143.11l-35,16.58v17.9h-17.9l-16.58,35h-2.76l-16.58-35h-17.9v-17.9l-35-16.58v-2.76l35-16.58v-17.9h17.9l16.58-35h2.76l16.58,35h17.9v17.9l35,16.58v2.76Z"/>
+</svg>

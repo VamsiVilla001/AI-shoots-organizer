@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react'
+import { confirmAction } from '../components/ConfirmHost'
+import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { PersonSummary } from '@skwad/shared-types'
 import * as api from '../api'
 import { useUi } from '../store'
+import { useMenuKeys } from '../components/useMenuKeys'
 import { WorkspaceDialog } from './WorkspaceDialog'
 
 /**
@@ -26,18 +28,15 @@ export function PersonContextMenu({
   x: number
   y: number
   onClose: () => void
-  onOpen: () => void
+  /** Left out where the person is already open. */
+  onOpen?: () => void
 }) {
   const queryClient = useQueryClient()
   const pushNotice = useUi(s => s.pushNotice)
   const [renaming, setRenaming] = useState(false)
   const [merging, setMerging] = useState(false)
 
-  useEffect(() => {
-    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose() }
-    document.addEventListener('keydown', close)
-    return () => document.removeEventListener('keydown', close)
-  }, [onClose])
+  const menu = useMenuKeys<HTMLDivElement>(onClose)
 
   const refresh = () => void queryClient.invalidateQueries({ queryKey: ['people'] })
   const run = (action: () => void) => { onClose(); action() }
@@ -62,7 +61,7 @@ export function PersonContextMenu({
 
   return <>
     <div className="pw-context-layer" onClick={onClose} onContextMenu={event => { event.preventDefault(); onClose() }}>
-      <div
+      <div ref={menu}
         className="pw-context-menu"
         role="menu"
         aria-label={`${person.name} actions`}
@@ -70,14 +69,14 @@ export function PersonContextMenu({
         onClick={event => event.stopPropagation()}
       >
         <strong>Person actions</strong>
-        <button autoFocus role="menuitem" onClick={() => run(onOpen)}>Open</button>
+        {onOpen && <button role="menuitem" onClick={() => run(onOpen)}>Open</button>}
         <button role="menuitem" onClick={() => run(() => setRenaming(true))}>Rename…</button>
         <button role="menuitem" disabled={all.length < 2} onClick={() => run(() => setMerging(true))}>Merge into…</button>
         <button
           role="menuitem"
           disabled={clearRecognition.isPending}
-          onClick={() => run(() => {
-            if (window.confirm(`Delete recognition data for "${person.name}"?\nTheir faces return to the unknown pool; the profile is kept.`)) {
+          onClick={() => run(async () => {
+            if (await confirmAction(`Delete recognition data for "${person.name}"?\nTheir faces return to the unknown pool; the profile is kept.`, 'Delete recognition data')) {
               clearRecognition.mutate()
             }
           })}
@@ -88,8 +87,8 @@ export function PersonContextMenu({
           role="menuitem"
           className="danger"
           disabled={remove.isPending}
-          onClick={() => run(() => {
-            if (window.confirm(`Delete the player "${person.name}" entirely?`)) remove.mutate()
+          onClick={() => run(async () => {
+            if (await confirmAction(`Delete the player "${person.name}" entirely?`, 'Delete player')) remove.mutate()
           })}
         >
           Delete

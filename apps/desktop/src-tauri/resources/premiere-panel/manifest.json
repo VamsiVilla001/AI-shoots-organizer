@@ -1,7 +1,7 @@
 {
   "id": "com.skwad.premiere-panel",
   "name": "SKWAD Collections",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "main": "index.html",
   "host": {
     "app": "premierepro",
@@ -18,7 +18,7 @@
       "maximumSize": { "width": 2000, "height": 2000 },
       "preferredDockedSize": { "width": 320, "height": 420 },
       "preferredFloatingSize": { "width": 320, "height": 420 },
-      "icons": []
+      "icons": [{ "width": 23, "height": 23, "path": "icons/panel.png", "scale": [1, 2], "theme": ["all"] }]
     }
   ],
   "requiredPermissions": {

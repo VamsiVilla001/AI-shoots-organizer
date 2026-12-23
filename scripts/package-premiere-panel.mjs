@@ -44,7 +44,7 @@ const stagedManifest = join(stagedDir, 'manifest.json');
  * are development aids — shipping them would put a page that talks to the
  * bridge inside every editor's Premiere install for no reason.
  */
-const CONTENTS = ['manifest.json', 'index.html', 'main.js', 'fonts'];
+const CONTENTS = ['manifest.json', 'index.html', 'main.js', 'fonts', 'icons'];
 
 function fail(message) {
   console.error(`package-premiere-panel: ${message}`);

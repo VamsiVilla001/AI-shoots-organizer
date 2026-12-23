@@ -4,6 +4,7 @@
  * the token stops working at that machine's next claim.
  */
 
+import { confirmAction } from './ConfirmHost'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { MachineRosterEntry } from '@skwad/shared-types'
 import * as api from '../api'
@@ -56,8 +57,8 @@ export function MachinesCard({ isAdmin }: { isAdmin: boolean }) {
             <button
               className="small danger"
               disabled={revoke.isPending}
-              onClick={() => {
-                if (window.confirm(`Revoke ${machine.name}? It stops receiving work at its next claim.`)) revoke.mutate(machine)
+              onClick={async () => {
+                if (await confirmAction(`Revoke ${machine.name}? It stops receiving work at its next claim.`, 'Revoke')) revoke.mutate(machine)
               }}
             >
               Revoke

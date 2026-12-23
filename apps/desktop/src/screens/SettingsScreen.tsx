@@ -3,7 +3,9 @@
  * cache management. Saving pushes the new values to the workers immediately.
  */
 
+import { confirmAction } from '../components/ConfirmHost'
 import { useEffect, useState } from 'react'
+import { useUnsavedGuard } from '../routeHooks'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { AppSettings } from '@skwad/shared-types'
 import * as api from '../api'
@@ -48,6 +50,8 @@ export function SettingsScreen() {
     },
     onError: (e) => pushNotice({ level: 'error', message: String(e) }),
   })
+
+  useUnsavedGuard(Boolean(draft && settingsQuery.data && JSON.stringify(draft) !== JSON.stringify(settingsQuery.data)))
 
   const clearThumbs = useMutation({
     mutationFn: api.clearThumbnailCache,
@@ -316,8 +320,8 @@ export function SettingsScreen() {
           <button
             className="small danger"
             disabled={clearIndexes.isPending}
-            onClick={() => {
-              if (window.confirm('Clear all indexed media?\n\nThis removes imports, analysis, generated previews, and their links from project collections. Project folders and original media files are not touched.')) clearIndexes.mutate()
+            onClick={async () => {
+              if (await confirmAction('Clear all indexed media?\n\nThis removes imports, analysis, generated previews, and their links from project collections. Project folders and original media files are not touched.', 'Clear media')) clearIndexes.mutate()
             }}
           >
             {clearIndexes.isPending ? 'Clearing indexed media…' : 'Clear all indexed media'}
@@ -344,8 +348,8 @@ export function SettingsScreen() {
           </div>
           <button
             className="small danger"
-            onClick={() => {
-              if (window.confirm('Delete every stored face embedding?\nDetections and albums are kept; matching new shoots will need re-analysis.'))
+            onClick={async () => {
+              if (await confirmAction('Delete every stored face embedding?\nDetections and albums are kept; matching new shoots will need re-analysis.', 'Delete embeddings'))
                 clearEmbeddings.mutate()
             }}
           >
@@ -353,8 +357,8 @@ export function SettingsScreen() {
           </button>
           <button
             className="small danger"
-            onClick={() => {
-              if (window.confirm('Delete ALL recognition data — every face, cluster, album and player profile?\nYour media files are not touched.'))
+            onClick={async () => {
+              if (await confirmAction('Delete ALL recognition data — every face, cluster, album and player profile?\nYour media files are not touched.', 'Delete everything'))
                 clearEverything.mutate()
             }}
           >

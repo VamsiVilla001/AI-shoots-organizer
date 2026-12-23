@@ -23,19 +23,30 @@
  *    positioning here means a new container only has to give this a size.
  */
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { BoundingBox } from '@skwad/shared-types'
-import { thumbUrl } from '../media'
+import { thumbUrl, videoFrameUrl } from '../media'
 
 /** Fraction of the face's own size added around it. */
 const DEFAULT_PADDING = 0.35
 
-export function FaceCrop(props: { mediaId: number; bbox: BoundingBox; padding?: number }) {
-  const src = thumbUrl(props.mediaId)
+export function FaceCrop(props: { mediaId: number; bbox: BoundingBox; padding?: number; frameTime?: number | null }) {
+  // A face found in a video was found in one frame, so the crop is cut from that
+  // frame. The video's poster is a different moment, and the box would sit
+  // wrongly on it.
+  const src = props.frameTime != null ? videoFrameUrl(props.mediaId, props.frameTime) : thumbUrl(props.mediaId)
   // Keyed by src so a recycled component never positions one face using the
   // aspect ratio of the previous one.
   const [measured, setMeasured] = useState<{ src: string; ratio: number } | null>(null)
   const ratio = measured?.src === src ? measured.ratio : null
+  const image = useRef<HTMLImageElement>(null)
+  // A cached thumbnail can finish loading before React attaches onLoad, and a crop waiting for an
+  // event that already happened never appears. Looked at once per picture and after drawing: doing
+  // it as part of drawing made a screen full of cached faces redraw until React gave up on it.
+  useEffect(() => {
+    const img = image.current
+    if (img?.complete && img.naturalWidth > 0 && img.naturalHeight > 0) setMeasured({ src, ratio: img.naturalWidth / img.naturalHeight })
+  }, [src])
 
   const pad = props.padding ?? DEFAULT_PADDING
   const { x, y, w, h } = props.bbox
@@ -72,15 +83,7 @@ export function FaceCrop(props: { mediaId: number; bbox: BoundingBox; padding?: 
             setMeasured({ src, ratio: img.naturalWidth / img.naturalHeight })
           }
         }}
-        ref={(img) => {
-          // A cached thumbnail can finish loading before React attaches onLoad,
-          // and a crop waiting for an event that already happened never appears.
-          if (img?.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
-            setMeasured((current) =>
-              current?.src === src ? current : { src, ratio: img.naturalWidth / img.naturalHeight },
-            )
-          }
-        }}
+        ref={image}
         style={{
           position: 'absolute',
           // Sized so the crop window exactly covers the square viewport. Both

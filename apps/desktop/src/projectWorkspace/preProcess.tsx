@@ -1,9 +1,11 @@
-import { useState, type MouseEvent } from 'react'
+import { useEffect, useState, type MouseEvent } from 'react'
 import { pickFiles, pickFolder as pickFolderDialog } from '../pickers'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { EnrollDirectoryResult, Media, PersonSummary } from '@skwad/shared-types'
 import * as api from '../api'
 import { useUi } from '../store'
+import { go } from '../route'
+import { useQueryState } from '../routeHooks'
 import { FaceCrop } from '../components/FaceCrop'
 import { MediaBrowser } from './mediaBrowser'
 import { loadTaggedMedia } from './taggedMedia'
@@ -24,7 +26,7 @@ function fileName(path: string) {
  * collection automatically — matches land as suggestions the user reviews
  * and adds on their own terms, exactly like every other recognition result.
  */
-export function PreProcess({ onCollect, onAddToExisting }: { onCollect: (media: Media[]) => void; onAddToExisting?: (media: Media[]) => void }) {
+export function PreProcess({ personId, onCollect, onAddToExisting }: { personId: number | null; onCollect?: (media: Media[]) => void; onAddToExisting?: (media: Media[]) => void }) {
   const queryClient = useQueryClient()
   const pushNotice = useUi(state => state.pushNotice)
 
@@ -40,8 +42,8 @@ export function PreProcess({ onCollect, onAddToExisting }: { onCollect: (media: 
   const [folderError, setFolderError] = useState('')
   const [folderResult, setFolderResult] = useState<EnrollDirectoryResult | null>(null)
 
-  const [search, setSearch] = useState('')
-  const [personId, setPersonId] = useState<number | null>(null)
+  const [search, setSearch] = useQueryState('s', '')
+  const setPersonId = (id: number | null) => go({ name: 'reference', personId: id })
   const [findingId, setFindingId] = useState<number | null>(null)
   const [addingId, setAddingId] = useState<number | null>(null)
   const [rowError, setRowError] = useState('')
@@ -50,6 +52,8 @@ export function PreProcess({ onCollect, onAddToExisting }: { onCollect: (media: 
   const people = useQuery({ queryKey: ['people', 'enrolled'], queryFn: () => api.listEnrolledPeople() })
   const openMenu = (item: PersonSummary, event: MouseEvent) => { event.preventDefault(); setMenu({ person: item, x: event.clientX, y: event.clientY }) }
   const person = people.data?.find(item => item.id === personId)
+  // An address for someone who is no longer enrolled goes to the list instead.
+  useEffect(() => { if (personId !== null && people.isSuccess && !people.isFetching && !person) go({ name: 'reference', personId: null }, { replace: true }) }, [personId, people.isSuccess, people.isFetching, person])
 
   // Lets the person detail view keep the photos/video the user fed at
   // enrollment visually separate from media actually found by search. Faces
@@ -181,7 +185,7 @@ export function PreProcess({ onCollect, onAddToExisting }: { onCollect: (media: 
       <h2 className="pw-section-heading">Reference samples fed</h2>
       <p className="pw-help">What SKWAD built this person's face library from — not media found by search.</p>
       {referenceFaces.isPending ? <p role="status" className="pw-loading">Loading reference samples…</p> : (referenceFaces.data ?? []).length === 0 ? <div className="pw-empty"><h2>No reference samples</h2><p>Enrollment photos/video for this person could not be found.</p></div> : <div className="face-grid">{(referenceFaces.data ?? []).map(face => <div className="face-card" key={face.id} title={face.mediaFilename}>
-        <FaceCrop mediaId={face.mediaId} bbox={face.bbox} padding={0.15} />
+        <FaceCrop mediaId={face.mediaId} bbox={face.bbox} padding={0.15} frameTime={face.frameTime} />
       </div>)}</div>}
     </section>
 
@@ -265,16 +269,16 @@ export function PreProcess({ onCollect, onAddToExisting }: { onCollect: (media: 
     <p className="pw-help">People enrolled above appear here. Open one to search already-processed media, or use Find media directly from this list.</p>
     {rowError && <p role="alert" className="pw-error">{rowError}</p>}
     {people.isPending ? <p role="status" className="pw-loading">Loading enrolled people…</p> : people.isError ? <div className="pw-empty"><h2>Couldn't load enrolled people</h2><button onClick={() => void people.refetch()}>Try again</button></div> : visible.length > 0 ? <div className="pw-tag-list">{visible.map(item => <div className="pw-tag-row" key={item.id} onContextMenu={event => openMenu(item, event)}>
-      <button className="pw-tag-open" onDoubleClick={() => setPersonId(item.id)}><span><strong>{item.name}</strong><small>{item.team || 'No team'}</small></span><span>{item.faceSampleCount} sample{item.faceSampleCount === 1 ? '' : 's'}</span><span>{item.mediaCount} files</span></button>
+      <button className="pw-tag-open" onClick={() => setPersonId(item.id)}><span><strong>{item.name}</strong><small>{item.team || 'No team'}</small></span><span>{item.faceSampleCount} sample{item.faceSampleCount === 1 ? '' : 's'}</span><span>{item.mediaCount} files</span></button>
       <button disabled={findingId !== null} onClick={() => void findMedia(item.id, `${item.name}: `)}>{findingId === item.id ? 'Searching…' : 'Find media'}</button>
-      <button disabled={addingId !== null || item.mediaCount === 0} onClick={async () => {
+      {onCollect && <button disabled={addingId !== null || item.mediaCount === 0} onClick={async () => {
         setAddingId(item.id); setRowError('')
         try {
           const tagged = await loadTaggedMedia(item.id)
           if (tagged.length === 0) throw new Error('No matched media is available for this person yet.')
           onCollect(tagged)
         } catch (caught) { setRowError(String(caught)) } finally { setAddingId(null) }
-      }}>{addingId === item.id ? 'Loading…' : 'Add to collection'}</button>
+      }}>{addingId === item.id ? 'Loading…' : 'Add to collection'}</button>}
     </div>)}</div> : <div className="pw-empty"><h2>{people.data?.length ? 'No matching people' : 'Nobody enrolled yet'}</h2><p>{people.data?.length ? 'Try another name or team.' : 'Add a name and reference photos or a video above to pre-register a person.'}</p>{people.data?.length ? <button onClick={() => setSearch('')}>Clear search</button> : null}</div>}
     {menu && <PersonContextMenu person={menu.person} all={people.data ?? []} x={menu.x} y={menu.y} onClose={() => setMenu(null)} onOpen={() => setPersonId(menu.person.id)} />}
   </>

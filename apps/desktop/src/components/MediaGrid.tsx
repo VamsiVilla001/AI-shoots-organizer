@@ -1,17 +1,18 @@
-import { useState, type MouseEvent } from 'react'
+import { useState, type CSSProperties, type MouseEvent } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import type { Media, MediaPickState } from '@skwad/shared-types'
 import * as api from '../api'
 import { formatTime, thumbUrl } from '../media'
 import { useUi } from '../store'
 import { MediaContextMenu } from './MediaContextMenu'
+import { StarRating } from './StarRating'
 
 /**
  * The thumbnail grid used for browsing and for sorting.
  *
- * Desktop selection rules throughout: a plain click selects just that tile,
- * Ctrl/Cmd-click adds or removes one, Shift-click takes the range, and only a
- * double-click opens the viewer. Nothing opens on a single click — an editor
- * filing a hundred clips clicks far more often than they look.
+ * A click always opens the preview. Selecting is done with the box in the
+ * corner, Ctrl/Cmd-click, or Shift-click for a range, so looking at a file
+ * never disturbs what is selected.
  */
 export function MediaGrid(props: {
   media: Media[]
@@ -22,7 +23,7 @@ export function MediaGrid(props: {
   onSelectRange?: (mediaId: number) => void
   /** Names of the groups this file already sits in, drawn as chips. */
   groupsFor?: (mediaId: number) => string[]
-  /** A drag started on this tile â€” the screen turns it into a payload. */
+  /** A drag started on this tile — the screen turns it into a payload. */
   onDragMedia?: (mediaId: number) => void
   /** Extra per-tile label, e.g. the album's match confidence. */
   cornerLabels?: ReadonlyMap<number, string>
@@ -42,9 +43,23 @@ export function MediaGrid(props: {
   emptyHint?: string
   /** Open videos on analysed sample frames, avoiding a heavy original video stream. */
   preferVideoFaces?: boolean
+  /** Thumbnails in a grid (default) or one file per row with its name. */
+  layout?: 'tiles' | 'list'
+  /** Smallest width of a tile, in pixels. */
+  tileSize?: number
 }) {
   const openViewer = useUi((s) => s.openViewer)
-  const openMedia = (item: Media) => openViewer(item.id, Boolean(props.preferVideoFaces && item.mediaType === 'video'))
+  const queryClient = useQueryClient()
+  const openMedia = (item: Media) => {
+    // The preview can draw at once from what the list already knows, and reads the rest behind it.
+    if (!queryClient.getQueryData(['media-item', item.id])) queryClient.setQueryData(['media-item', item.id], item, { updatedAt: 0 })
+    openViewer(item.id, Boolean(props.preferVideoFaces), props.media.map((m) => m.id))
+  }
+  const selecting = (props.selected?.size ?? 0) > 0
+  const pick = (id: number, range: boolean) => {
+    if (range && props.onSelectRange) props.onSelectRange(id)
+    else props.onToggleSelect?.(id, true)
+  }
   const [menu, setMenu] = useState<{ mediaId: number; x: number; y: number } | null>(null)
   const menuItem = props.media.find((item) => item.id === menu?.mediaId)
   /** Right-clicking inside the selection acts on all of it; outside it, on just that tile. */
@@ -63,7 +78,7 @@ export function MediaGrid(props: {
 
   return (
     <>
-    <div className="media-grid">
+    <div className={`media-grid${props.layout === 'list' ? ' list' : ''}${selecting ? ' selecting' : ''}`} style={props.tileSize ? { '--tile': `${props.tileSize}px` } as CSSProperties : undefined}>
       {props.media.map((item) => {
         const isSelected = props.selected?.has(item.id) ?? false
         const chips = props.groupsFor?.(item.id) ?? []
@@ -82,20 +97,15 @@ export function MediaGrid(props: {
               e.dataTransfer.effectAllowed = 'copy'
             }}
             onClick={(e) => {
-              if (e.shiftKey && props.onSelectRange) {
-                props.onSelectRange(item.id)
-                return
-              }
-              props.onToggleSelect?.(item.id, e.ctrlKey || e.metaKey)
+              if (props.onToggleSelect && (e.shiftKey || e.ctrlKey || e.metaKey)) pick(item.id, e.shiftKey)
+              else openMedia(item)
             }}
-            onDoubleClick={() => openMedia(item)}
             onContextMenu={(e: MouseEvent<HTMLDivElement>) => {
               e.preventDefault()
               setMenu({ mediaId: item.id, x: e.clientX, y: e.clientY })
             }}
             onKeyDown={(event) => {
-              // Space mirrors Ctrl-click (toggle), Enter mirrors a double
-              // click (open) — the keyboard equivalents of the mouse rules.
+              // Space selects, Enter opens.
               if (event.key === ' ') {
                 event.preventDefault()
                 props.onToggleSelect?.(item.id, true)
@@ -132,7 +142,7 @@ export function MediaGrid(props: {
             }}
             title={`${item.filename}\n${item.path}${
               chips.length > 0 ? `\nIn: ${chips.join(', ')}` : ''
-            }\nShortcuts: 1â€“5 stars Â· 0 clears Â· P pick Â· X reject`}
+            }\nShortcuts: 1–5 stars · 0 clears · P pick · X reject`}
           >
             {item.thumbnailPath ? (
               <img src={thumbUrl(item.id)} alt={item.filename} loading="lazy" />
@@ -158,14 +168,19 @@ export function MediaGrid(props: {
                   <span className="quality-badge duplicate">{item.duplicateCount} similar</span>
                 )}
                 {item.isBestShot && item.duplicateCount > 1 && (
-                  <span className="quality-badge best">â˜… Best</span>
+                  <span className="quality-badge best">★ Best</span>
                 )}
                 <span className="quality-badge">Quality {Math.round(item.qualityScore * 100)}</span>
               </div>
             )}
-            {(item.rating > 0 || item.pickState !== 'none') && (
+            {props.onEditorial && (
+              <div className={`tile-rate${item.rating > 0 ? ' rated' : ''}`}>
+                <StarRating value={item.rating} disabled={props.editorialBusy} onRate={(rating) => props.onEditorial!({ media: [item], rating })} />
+              </div>
+            )}
+            {((item.rating > 0 && !props.onEditorial) || item.pickState !== 'none') && (
               <div className="editorial-badges">
-                {item.rating > 0 && <span>{'â˜…'.repeat(item.rating)}</span>}
+                {item.rating > 0 && !props.onEditorial && <span>{'★'.repeat(item.rating)}</span>}
                 {item.pickState === 'pick' && <span className="pick">PICK</span>}
                 {item.pickState === 'reject' && <span className="reject">REJECT</span>}
               </div>
@@ -179,6 +194,17 @@ export function MediaGrid(props: {
                 ))}
                 {chips.length > 2 && <span className="chip">+{chips.length - 2}</span>}
               </div>
+            )}
+            {props.onToggleSelect && (
+              <button
+                type="button"
+                className="tile-check"
+                aria-label={`Select ${item.filename}`}
+                aria-pressed={isSelected}
+                title="Select"
+                onClick={(e) => { e.stopPropagation(); pick(item.id, e.shiftKey) }}
+                onKeyDown={(e) => e.stopPropagation()}
+              >✓</button>
             )}
             <div className="overlay">{item.filename}</div>
           </div>

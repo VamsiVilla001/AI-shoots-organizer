@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useRoute } from './routeHooks'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { restartEventBridge } from './eventBridge'
 import * as api from './api'
@@ -13,6 +14,9 @@ import { AuthScreen } from './screens/AuthScreen'
 import { ProjectWorkspace } from './projectWorkspace/ProjectWorkspace'
 import { ExportProgressCard } from './projectWorkspace/exportProgressCard'
 import { FolderBrowserHost } from './components/FolderBrowser'
+import { ShareLoginHost } from './components/ShareLogin'
+import { VersionNotice } from './components/VersionNotice'
+import { ConfirmHost } from './components/ConfirmHost'
 
 export default function App() {
   // A browser build with no server chosen yet has nothing to talk to; the
@@ -35,7 +39,7 @@ export default function App() {
 function ConnectedApp() {
   const queryClient = useQueryClient()
   const theme = useUi((s) => s.theme)
-  const viewerMediaId = useUi((s) => s.viewerMediaId)
+  const previewId = Number(useRoute().query.get('preview')) || null
   const viewerPreferVideoFaces = useUi((s) => s.viewerPreferVideoFaces)
 
   useEffect(() => {
@@ -67,9 +71,8 @@ function ConnectedApp() {
     enabled: ready && session.data?.authenticatedOnce === true,
   })
 
-  useEffect(() => {
-    if (info.data) setMediaBase(info.data.mediaUrlBase)
-  }, [info.data])
+  // Before anything below draws: a photo's address is worked out from this.
+  if (info.data) setMediaBase(info.data.mediaUrlBase)
 
   if (startup.isPending) {
     return <div className="auth-shell"><div className="auth-loading">Loading SKWAD…</div></div>
@@ -89,7 +92,7 @@ function ConnectedApp() {
             queryClient.invalidateQueries({ queryKey: ['startupStatus'] })
           }}
         />
-        <Notices />
+        <Notices /><VersionNotice />
       </>
     )
   }
@@ -101,7 +104,7 @@ function ConnectedApp() {
           initial={startup.data.settings}
           problem={{ title: startup.data.title, detail: startup.data.detail }}
         />
-        <Notices />
+        <Notices /><VersionNotice />
       </>
     )
   }
@@ -111,10 +114,15 @@ function ConnectedApp() {
   }
 
   if (!session.data?.authenticatedOnce) {
-    return <><AuthScreen /><Notices /></>
+    return <><AuthScreen /><Notices /><VersionNotice /></>
+  }
+
+  // A pasted link can open a photo straight away, so where photos come from has to be known first.
+  if (info.isPending) {
+    return <div className="auth-shell"><div className="auth-loading">Loading SKWAD…</div></div>
   }
 
   const accountId = session.data.accountId ?? session.data.email ?? 'local'
   return <><ProjectWorkspace key={accountId} accountId={accountId} />
-    {viewerMediaId !== null && <MediaViewer mediaId={viewerMediaId} preferVideoFaces={viewerPreferVideoFaces} />}<ExportProgressCard /><FolderBrowserHost /><Notices /></>
+    {previewId !== null && <MediaViewer key={previewId} mediaId={previewId} preferVideoFaces={viewerPreferVideoFaces} />}<ExportProgressCard /><FolderBrowserHost /><ShareLoginHost /><Notices /><ConfirmHost /><VersionNotice /></>
 }

@@ -119,15 +119,22 @@ pub fn for_media(conn: &mut dyn Db, media_id: i64) -> Result<Vec<VideoDetection>
 
 /// One entry per player appearing in the video, each holding merged time ranges.
 pub fn timelines(conn: &mut dyn Db, media_id: i64) -> Result<Vec<VideoTimeline>> {
+    // Who it is comes from the face. The copy on the detection is only as fresh
+    // as the last review action that remembered to update it, and naming a
+    // whole group is one that does not; it stands in where there is no face.
+    //
     // `person_id IS NULL` sorts unknowns last in both engines — false before
     // true, as 0 before 1 — and `p.name` picks up the column's `nocase`
     // collation, which is what `COLLATE NOCASE` did here.
     let rows = conn
         .rows(
-            "SELECT vd.*, p.name AS person_name FROM video_detections vd
-          LEFT JOIN people p ON p.id = vd.person_id
+            "SELECT vd.id, vd.media_id, vd.face_id, vd.timestamp, vd.end_timestamp, vd.confidence,
+                    p.id AS person_id, p.name AS person_name
+               FROM video_detections vd
+          LEFT JOIN faces f ON f.id = vd.face_id
+          LEFT JOIN people p ON p.id = CASE WHEN f.id IS NULL THEN vd.person_id ELSE f.person_id END
               WHERE vd.media_id = $1
-              ORDER BY (vd.person_id IS NULL), p.name, vd.timestamp",
+              ORDER BY (p.id IS NULL), p.name, vd.timestamp",
             params![media_id],
         )?
         .iter()
@@ -296,5 +303,66 @@ mod tests {
 
         delete_sample_frames(&mut conn, media_id).unwrap();
         assert!(sample_times(&mut conn, media_id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_name_given_to_a_group_or_suggested_by_recognition_shows_in_the_video_without_being_told() {
+        use crate::repo::clusters;
+
+        let db = Database::open_test().unwrap();
+        let mut conn = db.conn().unwrap();
+        let shoot = shoots::create(&mut conn, "S", "C:\\s").unwrap();
+        let media_id = media::upsert(
+            &mut conn,
+            &NewMedia {
+                shoot_id: shoot.id,
+                path: "C:\\s\\bus.mp4".into(),
+                filename: "bus.mp4".into(),
+                media_type: MediaType::Video,
+                extension: "mp4".into(),
+                file_size: 10,
+                content_key: "bus".into(),
+                captured_at: None,
+                normalized_relative_path: None,
+            },
+        )
+        .unwrap();
+        // Three people in one frame, none of them known when the video was analysed.
+        let mut seen = |x: f64| {
+            let face = faces::insert(
+                &mut conn,
+                &NewFace {
+                    media_id,
+                    shoot_id: shoot.id,
+                    bbox: BoundingBox { x, y: 0.1, w: 0.1, h: 0.2 },
+                    landmarks: None,
+                    detection_confidence: 0.9,
+                    embedding: None,
+                    quality: None,
+                    frame_time: Some(110.0),
+                    crop_path: None,
+                    model_key: None,
+                },
+            )
+            .unwrap();
+            insert(&mut conn, media_id, None, Some(face), 110.0, 0.9).unwrap();
+            face
+        };
+        let (grouped, suggested, unknown) = (seen(0.1), seen(0.4), seen(0.7));
+
+        let aarav = people::get_or_create(&mut conn, "Aarav", None).unwrap();
+        let cluster = clusters::create(&mut conn, shoot.id, "Unknown Person 1").unwrap();
+        conn.exec("UPDATE faces SET cluster_id = $2 WHERE id = $1", params![grouped, cluster]).unwrap();
+        clusters::name_cluster(&mut conn, cluster, aarav.id).unwrap();
+        let meera = people::get_or_create(&mut conn, "Meera", None).unwrap();
+        faces::set_suggestion(&mut conn, suggested, meera.id, 0.7).unwrap();
+
+        let shown = |conn: &mut dyn Db| -> Vec<Option<String>> { timelines(conn, media_id).unwrap().into_iter().map(|t| t.person_name).collect() };
+        assert_eq!(shown(&mut conn), [Some("Aarav".into()), Some("Meera".into()), None], "the one still unknown comes last");
+
+        // And taking a name away does the same.
+        faces::reject_many(&mut conn, &[suggested]).unwrap();
+        assert_eq!(shown(&mut conn), [Some("Aarav".into()), None]);
+        assert!(faces::get_by_id(&mut conn, unknown).unwrap().unwrap().person_id.is_none());
     }
 }

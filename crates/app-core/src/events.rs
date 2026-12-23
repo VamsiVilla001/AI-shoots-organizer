@@ -17,6 +17,10 @@ pub const LIBRARY_CHANGED: &str = "skwad://library-changed";
 pub const JOB_FAILED: &str = "skwad://job-failed";
 pub const EXPORT_PROGRESS: &str = "skwad://export-progress";
 pub const NOTICE: &str = "skwad://notice";
+/// A file read failed because the server has no login for a NAS share.
+pub const SHARE_LOGIN_NEEDED: &str = "skwad://share-login-needed";
+/// Somebody signed the server in to a NAS share; any open login popup for it can close.
+pub const SHARE_CONNECTED: &str = "skwad://share-connected";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -41,6 +45,16 @@ pub struct JobFailed {
     pub kind: String,
     pub file: Option<String>,
     pub error: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShareLogin {
+    pub host: String,
+    pub share: String,
+    /// The shoot whose file failed, so its failed work can be retried once
+    /// the login works. `None` on [`SHARE_CONNECTED`].
+    pub shoot_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]

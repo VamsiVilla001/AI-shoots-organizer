@@ -274,6 +274,7 @@ pub fn run() {
             commands::clear_selected_scanned_data,
             commands::clear_scanned_data,
             commands::resume_processing,
+            commands::start_processing,
             commands::pause_processing,
             commands::cancel_processing,
             commands::reanalyse_shoot,

@@ -11,7 +11,7 @@ use std::sync::Arc;
 use serde::Serialize;
 use skwad_clustering::{cluster_faces, FaceMatcher};
 use skwad_database::models::{JobKind, MediaType, NewMedia, ProcessingStatus, ShootStatus};
-use skwad_database::repo::{albums, clusters, faces, jobs, logs, media as media_repo, shoots};
+use skwad_database::repo::{albums, clusters, faces, jobs, logs, media as media_repo, settings as shoot_settings, shoots};
 use skwad_database::Database;
 use skwad_media_core::{scan, MediaKind, ScanOptions};
 
@@ -59,6 +59,41 @@ pub struct ScanSummary {
     pub skipped: usize,
     pub new_media: usize,
     pub cancelled: bool,
+}
+
+fn hold_key(shoot_id: i64) -> String {
+    format!("hold-analysis:{shoot_id}")
+}
+
+/// Marks a folder so its scan only indexes the files and makes thumbnails:
+/// face analysis waits for [`start_held_analysis`]. Set before the scan job
+/// is queued, so the scan can never race it.
+pub fn hold_analysis(db: &Database, shoot_id: i64) -> Result<()> {
+    let mut conn = db.conn()?;
+    Ok(hold_analysis_in(&mut conn, shoot_id)?)
+}
+
+/// [`hold_analysis`] inside a transaction the caller already has open.
+pub fn hold_analysis_in(conn: &mut dyn Db, shoot_id: i64) -> skwad_database::Result<()> {
+    shoot_settings::set(conn, &hold_key(shoot_id), &true)
+}
+
+/// Releases a folder that was waiting after its scan and queues its analysis.
+/// Refused for any other folder, so a stray call cannot restart finished work.
+pub fn start_held_analysis(db: &Database, shoot_id: i64) -> Result<usize> {
+    {
+        let mut conn = db.conn()?;
+        let status = shoots::get_by_id(&mut conn, shoot_id)?
+            .ok_or_else(|| StageError::Other(format!("shoot {shoot_id} not found")))?
+            .status;
+        if status != ShootStatus::Scanned.as_str() {
+            return Err(StageError::Other(format!(
+                "this folder is not waiting to start (it is {status})"
+            )));
+        }
+        shoot_settings::delete(&mut conn, &hold_key(shoot_id))?;
+    }
+    queue_pending_work(db, shoot_id)
 }
 
 /// Walks the shoot folder, indexes what it finds, and queues the work.
@@ -143,6 +178,11 @@ pub fn scan_shoot(
         queued.append(&mut rows);
     }
 
+    let held = {
+        let mut conn = db.conn()?;
+        shoot_settings::get(&mut conn, &hold_key(shoot_id), false)?
+    };
+
     // Queue per-file work only for files that still need it, so a re-scan of a
     // mostly-processed shoot is nearly free.
     let pending: std::collections::HashSet<i64> = {
@@ -169,6 +209,10 @@ pub fn scan_shoot(
                     priority::INDEX,
                     None,
                 )?;
+                if held {
+                    // Seen, not yet analysed: the person starts that.
+                    continue;
+                }
                 let (job_kind, job_priority) = match kind {
                     MediaKind::Photo => (JobKind::AnalysePhoto, priority::ANALYSE_PHOTO),
                     MediaKind::Video => (JobKind::AnalyseVideo, priority::ANALYSE_VIDEO),
@@ -182,8 +226,12 @@ pub fn scan_shoot(
 
     {
         let mut conn = db.conn()?;
-        queue_finishing_stages(&mut conn, shoot_id)?;
-        shoots::set_status(&mut conn, shoot_id, ShootStatus::Processing)?;
+        if held {
+            shoots::set_status(&mut conn, shoot_id, ShootStatus::Scanned)?;
+        } else {
+            queue_finishing_stages(&mut conn, shoot_id)?;
+            shoots::set_status(&mut conn, shoot_id, ShootStatus::Processing)?;
+        }
         logs::record_quiet(
             &mut conn,
             logs::EVENT_SHOOT_IMPORTED,
@@ -1170,5 +1218,88 @@ mod tests {
         assert!(faces::for_media(&mut conn, 1).unwrap().is_empty());
         assert!(albums::list(&mut conn, shoot_id).unwrap().is_empty());
         assert!(clusters::list_summaries(&mut conn, shoot_id, true).unwrap().is_empty());
+    }
+
+    fn folder_with_two_photos() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a.jpg", "b.jpg"] {
+            std::fs::write(dir.path().join(name), name).unwrap();
+        }
+        dir
+    }
+
+    fn jobs_by_kind(db: &Database, shoot_id: i64) -> Vec<(String, i64)> {
+        let mut conn = db.conn().unwrap();
+        jobs::stage_breakdown(&mut conn, shoot_id)
+            .unwrap()
+            .into_iter()
+            .map(|stage| {
+                let total = stage.total();
+                (stage.kind, total)
+            })
+            .collect()
+    }
+
+    fn status_of(db: &Database, shoot_id: i64) -> String {
+        let mut conn = db.conn().unwrap();
+        shoots::get_by_id(&mut conn, shoot_id).unwrap().unwrap().status
+    }
+
+    #[test]
+    fn a_held_scan_indexes_the_files_but_waits_before_analysing() {
+        let db = Database::open_test().unwrap();
+        let dir = folder_with_two_photos();
+        let shoot_id = {
+            let mut conn = db.conn().unwrap();
+            shoots::create(&mut conn, "Held", &dir.path().to_string_lossy()).unwrap().id
+        };
+        hold_analysis(&db, shoot_id).unwrap();
+
+        scan_shoot(&db, shoot_id, &AppSettings::default(), None, |_| {}).unwrap();
+
+        assert_eq!(status_of(&db, shoot_id), "scanned");
+        let kinds = jobs_by_kind(&db, shoot_id);
+        assert_eq!(kinds, vec![("thumbnail".to_string(), 2)], "only thumbnails, so the files can be seen");
+        let mut conn = db.conn().unwrap();
+        assert_eq!(media_repo::count_for_shoot(&mut conn, shoot_id).unwrap(), 2);
+    }
+
+    #[test]
+    fn starting_a_held_folder_queues_the_analysis_and_clears_the_hold() {
+        let db = Database::open_test().unwrap();
+        let dir = folder_with_two_photos();
+        let shoot_id = {
+            let mut conn = db.conn().unwrap();
+            shoots::create(&mut conn, "Held", &dir.path().to_string_lossy()).unwrap().id
+        };
+        hold_analysis(&db, shoot_id).unwrap();
+        scan_shoot(&db, shoot_id, &AppSettings::default(), None, |_| {}).unwrap();
+
+        let queued = start_held_analysis(&db, shoot_id).unwrap();
+
+        assert_eq!(queued, 2);
+        assert_eq!(status_of(&db, shoot_id), "processing");
+        let kinds = jobs_by_kind(&db, shoot_id);
+        for expected in ["analysePhoto", "recognise", "cluster", "albums"] {
+            assert!(kinds.iter().any(|(kind, _)| kind == expected), "{expected} should be queued: {kinds:?}");
+        }
+        // A later re-scan must not hold the folder again.
+        scan_shoot(&db, shoot_id, &AppSettings::default(), None, |_| {}).unwrap();
+        assert_eq!(status_of(&db, shoot_id), "processing");
+    }
+
+    #[test]
+    fn a_folder_that_is_not_waiting_cannot_be_started_this_way() {
+        let db = Database::open_test().unwrap();
+        let dir = folder_with_two_photos();
+        let shoot_id = {
+            let mut conn = db.conn().unwrap();
+            shoots::create(&mut conn, "Normal", &dir.path().to_string_lossy()).unwrap().id
+        };
+        scan_shoot(&db, shoot_id, &AppSettings::default(), None, |_| {}).unwrap();
+        assert_eq!(status_of(&db, shoot_id), "processing", "no hold: analysis starts at once, as before");
+
+        let error = start_held_analysis(&db, shoot_id).unwrap_err().to_string();
+        assert!(error.contains("not waiting"), "{error}");
     }
 }

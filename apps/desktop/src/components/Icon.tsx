@@ -111,6 +111,21 @@ const PATHS: Record<string, ReactNode> = {
     <path d="M8 20v-6h8v6" />
   </>,
   close: <path d="m6 6 12 12M18 6 6 18" />,
+  more: <path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth={3} />,
+  minus: <path d="M5 12h14" />,
+  expand: <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />,
+  star: <path d="m12 3.5 2.6 5.4 5.9.8-4.3 4.1 1.1 5.9-5.3-2.9-5.3 2.9 1.1-5.9L3.500 9.700l5.900-.8L12 3.500Z" />,
+  face: <>
+    <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3" />
+    <path d="M9 10h.01M15 10h.01M9 14.500c1.800 1.500 4.200 1.500 6 0" />
+  </>,
+  panel: <>
+    <rect x="3" y="4" width="18" height="16" rx="1.5" />
+    <path d="M15 4v16" />
+  </>,
+  back: <path d="m14.500 5-7 7 7 7" />,
+  next: <path d="m9.500 5 7 7-7 7" />,
+  check: <path d="m5 12.500 4.500 4.500L19 7.500" />,
 
   // --- status -------------------------------------------------------------
   success: <>

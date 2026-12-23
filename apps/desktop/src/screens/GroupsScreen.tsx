@@ -12,6 +12,7 @@
  * not accept files dropped from outside.
  */
 
+import { confirmAction } from '../components/ConfirmHost'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { Group, MediaPickState, MediaType } from '@skwad/shared-types'
@@ -281,7 +282,14 @@ function GroupsBody({ shootId }: { shootId: number }) {
                 className={`group-row${view.kind === 'group' && view.id === group.id ? ' active' : ''}${
                   dropTarget === group.id ? ' drop-target' : ''
                 }`}
+                role="button"
+                tabIndex={0}
                 onClick={() => setView({ kind: 'group', id: group.id })}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return
+                  e.preventDefault()
+                  setView({ kind: 'group', id: group.id })
+                }}
                 onDragOver={(e) => {
                   e.preventDefault()
                   e.dataTransfer.dropEffect = 'copy'
@@ -687,8 +695,8 @@ function EditGroupModal(props: {
           <button
             className="danger"
             disabled={remove.isPending}
-            onClick={() => {
-              if (window.confirm(`Delete the group “${props.group.name}”?\nYour files are not touched.`)) {
+            onClick={async () => {
+              if (await confirmAction(`Delete the group “${props.group.name}”?\nYour files are not touched.`, 'Delete group')) {
                 remove.mutate()
               }
             }}

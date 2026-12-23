@@ -151,7 +151,7 @@ function ReviewBody({ shootId }: { shootId: number }) {
             face={face}
             selected={selected.has(face.id)}
             onToggle={() => toggle(face.id)}
-            onOpen={() => openViewer(face.mediaId)}
+            onOpen={() => openViewer(face.mediaId, false, [...new Set(visible.map(f => f.mediaId))])}
           />
         ))}
       </div>
@@ -201,11 +201,20 @@ function FaceCard(props: {
   return (
     <div
       className={`face-card${props.selected ? ' selected' : ''}`}
+      role="button"
+      tabIndex={0}
+      aria-pressed={props.selected}
       onClick={props.onToggle}
-      onDoubleClick={props.onOpen}
-      title={`${face.mediaFilename}\nClick to select · double-click to open`}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return
+        // Space selects, Enter looks at the photo, as in the media grid.
+        if (e.key === ' ') { e.preventDefault(); props.onToggle() }
+        if (e.key === 'Enter') { e.preventDefault(); props.onOpen() }
+      }}
+      title={`${face.mediaFilename}\nClick to select`}
     >
-      <FaceCrop mediaId={face.mediaId} bbox={face.bbox} />
+      <button type="button" className="face-card-preview" aria-label={`Preview ${face.mediaFilename}`} onClick={(e) => { e.stopPropagation(); props.onOpen() }}>View</button>
+      <FaceCrop mediaId={face.mediaId} bbox={face.bbox} frameTime={face.frameTime} />
       <div className="meta">
         <span className="who">
           {face.personName ?? face.clusterLabel ?? 'Unknown'}

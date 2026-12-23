@@ -10,6 +10,7 @@
  * administrator picks the folder and passes the path to the team.
  */
 
+import { confirmAction } from './ConfirmHost'
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { open } from '@tauri-apps/plugin-dialog'
@@ -155,8 +156,8 @@ export function LibraryLocationCard({ isAdmin }: { isAdmin: boolean }) {
         </button>
         {data.configuredRoot !== null && <button
           disabled={apply.isPending}
-          onClick={() => {
-            if (!window.confirm('Go back to this machine\u2019s own library? The shared library is left untouched.')) return
+          onClick={async () => {
+            if (!await confirmAction('Go back to this machine\u2019s own library? The shared library is left untouched.', 'Use own library', false)) return
             setRoot('')
             setCacheRoot('')
             setLocalCache(false)

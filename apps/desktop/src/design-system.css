@@ -176,11 +176,43 @@
   --progress-track: rgb(242 240 235 / 0.2);
   --ember-wash: #2e211a;
 
+  /* The light theme's surfaces, inks and tints. Without dark values they stay
+   * cream or dark-brown here, which hides the text on or in them. */
+  --canvas: var(--live-bg);
+  --surface: var(--live-surface);
+  --surface-2: var(--live-surface-2);
+  --surface-3: var(--live-border);
+  --border-strong: #4a463d;
+  --border-subtle: var(--live-surface-2);
+  --ink: var(--live-ink);
+  --ink-2: #cbc7bf;
+  --ink-3: var(--live-ink-3);
+  --ink-4: var(--live-ink-4);
+  --ember-deep: var(--ember-bright);
+  --ember-tint: #2e211a;
+  --ember-tint-border: #5a3620;
+  --ok-deep: #6fc29b;
+  --ok-tint: #17281f;
+  --warn-deep: #e0b257;
+  --warn-tint: #2e2616;
+  --danger-deep: #ee8a80;
+  --danger-tint: #2f1a18;
+
   --shadow-card: 0 0 0 0 transparent;
   --shadow-pop: 0 0 0 0 transparent;
 
   color: var(--foreground);
   color-scheme: dark;
+}
+
+/* --ember-deep is light here, for text on the dark tint. The solid orange
+ * buttons keep a darker hover so their white label stays readable. */
+.dark .workspace-header .actions button.primary:hover:not(:disabled),
+.dark .auth-submit.primary:hover:not(:disabled),
+.dark .pw-heading button.primary:hover:not(:disabled),
+.dark .pw-heading button.primary:active:not(:disabled) {
+  background: #a84b10;
+  border-color: #a84b10;
 }
 
 /* ---- base ------------------------------------------------------------ */

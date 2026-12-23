@@ -9,6 +9,7 @@
  * which the server's settings screen must not touch.
  */
 
+import { confirmAction } from './ConfirmHost'
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { Accelerator, MachineSettings, WorkerStatus } from '@skwad/shared-types'
@@ -126,8 +127,8 @@ export function WorkerCard({ isAdmin }: { isAdmin: boolean }) {
             <button
               className="small ghost"
               disabled={forget.isPending}
-              onClick={() => {
-                if (window.confirm('Forget this enrolment? The machine stops working for the server until an administrator enrols it again.'))
+              onClick={async () => {
+                if (await confirmAction('Forget this enrolment? The machine stops working for the server until an administrator enrols it again.', 'Forget enrolment'))
                   forget.mutate()
               }}
             >

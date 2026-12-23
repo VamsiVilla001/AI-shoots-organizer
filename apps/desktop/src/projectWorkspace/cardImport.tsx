@@ -1,3 +1,4 @@
+import { confirmAction } from '../components/ConfirmHost'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { CardImportStatus } from '@skwad/shared-types'
@@ -40,7 +41,7 @@ export function CardImport({ onClose, onCreated }: { onClose: () => void; onCrea
     registering.current = true
     setError('')
     api
-      .createShoot(current.name ?? 'Card import', current.sourcePath, current.batchId)
+      .createShoot(current.name ?? 'Card import', current.sourcePath, current.batchId, true)
       .then(async shoot => {
         await api.cardImportClear()
         await client.invalidateQueries({ queryKey: ['shoots'] })
@@ -77,7 +78,7 @@ export function CardImport({ onClose, onCreated }: { onClose: () => void; onCrea
 
   if (current && current.state !== 'idle') return <ImportProgress status={current} error={error} busy={busy}
     onResume={() => void run(api.cardImportResume)} onStop={() => void run(api.cardImportCancel)}
-    onDiscard={() => { if (window.confirm('Forget this import? The copies already made stay where they are. Do not format the card.')) void run(api.cardImportClear) }}
+    onDiscard={async () => { if (await confirmAction('Forget this import? The copies already made stay where they are. Do not format the card.', 'Forget import')) void run(api.cardImportClear) }}
     onRetry={() => setAttempt(n => n + 1)} onClose={onClose} />
 
   return <form onSubmit={e => { e.preventDefault(); void start() }}>
