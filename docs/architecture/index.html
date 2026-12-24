@@ -240,7 +240,7 @@ footer.doc { border-top: 1px solid var(--border); padding: 22px 0 60px; color: v
 <section id="summary">
   <div class="eyebrow voice-telemetry">01 · Summary</div>
   <h2 class="voice-display">What you need to know</h2>
-  <p class="lede">The design is sound at its core: one engine that runs on the user's own computer, with biometric data that never leaves it. The risk is not the design. It is that the code has split in two, and several decisions that look settled are not.</p>
+  <p class="lede">The design is sound at its core: one engine that runs on the user's own computer, with face embeddings that never leave it. One optional step does send face crops to a cloud model (<a href="#trust">Section 09</a>). The risk is not the design. It is that the code has split in two, and several decisions that look settled are not.</p>
 
   <div class="body">
     <div class="grid two">
@@ -623,7 +623,7 @@ footer.doc { border-top: 1px solid var(--border); padding: 22px 0 60px; color: v
 <section id="trust">
   <div class="eyebrow voice-telemetry">09 · Trust</div>
   <h2 class="voice-display">What is protected, and from whom</h2>
-  <p class="lede">The model is simple: the originals and the biometric data stay where they were made, and what is shared travels encrypted.</p>
+  <p class="lede">The model is simple: the originals and the face embeddings stay where they were made, and what is shared travels encrypted. One optional step sends face crops to a cloud model.</p>
   <div class="body">
     <div class="tablewrap">
       <table>
@@ -632,6 +632,7 @@ footer.doc { border-top: 1px solid var(--border); padding: 22px 0 60px; color: v
         <tbody>
           <tr><td class="k">Originals</td><td>NAS or disk</td><td>Only as an export copy</td><td>Read-only. Export refuses the source folder. <span class="prov">READ</span></td></tr>
           <tr><td class="k">Face embeddings</td><td>Local SQLite</td><td>Never</td><td>Absent from the portable catalogue. <span class="prov">READ</span></td></tr>
+          <tr><td class="k">Face crops</td><td>Cut from the media when needed</td><td>Yes, but only when a Jev key is set</td><td>Sent to TypeSafe over HTTPS for a second opinion: the suggested face and one confirmed face of that player, as one picture, without names or file names. <span class="prov">READ</span> How TypeSafe stores them has not been assessed. <span class="prov">N·A</span></td></tr>
           <tr><td class="k">Boxes, landmarks, names</td><td>Catalogue packages</td><td>Yes, encrypted</td><td>XChaCha20-Poly1305 payload; HPKE key wrap per recipient; Ed25519 signature by the backend. <span class="prov">READ</span></td></tr>
           <tr><td class="k">Offline passphrase</td><td>The publisher's head</td><td>No</td><td>Argon2id, at least 12 characters, as an extra recipient. <span class="prov">READ</span></td></tr>
           <tr><td class="k">Device private key</td><td>OS keyring</td><td>Never</td><td>Windows Credential Manager or macOS Keychain. <span class="prov">READ</span></td></tr>

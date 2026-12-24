@@ -2,8 +2,10 @@
 
 **v2.0.0-alpha.3** · Tauri 2 · React/TS · Rust · ONNX Runtime · PostgreSQL
 Local-first desktop app that sorts a shoot folder into per-person folders using
-on-device face recognition. Originals are read-only; nothing leaves the machine
-except an optional encrypted, metadata-only `.skwad` catalogue.
+on-device face recognition. Originals are read-only; two optional things leave
+the machine: an encrypted, metadata-only `.skwad` catalogue and, when a Jev key
+is set, face crops sent to TypeSafe's hosted model for a [second opinion on
+suggested names](deployment.md#second-opinion-on-suggested-names).
 
 ## Shape
 
