@@ -14,11 +14,19 @@ export native references to the untouched originals in a folder per group.
 **Platforms:** Windows 10/11 · macOS (Apple Silicon)
 **Stack:** Tauri 2 · React + TypeScript · Rust · ONNX Runtime · LibRaw · FFmpeg · GStreamer · optional OpenCV tracking · PostgreSQL
 
-AI analysis, originals, proxies, thumbnails, crops and face embeddings remain
-local. V2 publishes encrypted metadata-only `.skwad` catalogues; source media
-is never uploaded or copied. Authentication is local and uses a JSON credential
-file containing Argon2id password hashes. Profiles stay in the local PostgreSQL
-database and device sessions stay in the operating-system credential manager.
+Face detection and recognition run locally, and originals, proxies, thumbnails
+and face embeddings remain local. V2 publishes encrypted metadata-only `.skwad`
+catalogues; source media is never uploaded or copied. Authentication is local
+and uses a JSON credential file containing Argon2id password hashes. Profiles
+stay in the local PostgreSQL database and device sessions stay in the
+operating-system credential manager.
+
+**One optional step sends face crops to the cloud.** When `JEV_KEY_FILE` names a
+key file, each suggested name gets a second opinion from Jev, TypeSafe's hosted
+model: the suggested face and one confirmed face of that player are sent, as one
+picture, without names or file names. The answer is advice only. Without a key,
+nothing is sent. See [second opinion on suggested
+names](docs/deployment.md#second-opinion-on-suggested-names).
 
 ## Repository layout
 
