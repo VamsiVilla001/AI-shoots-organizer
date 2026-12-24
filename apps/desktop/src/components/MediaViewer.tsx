@@ -24,6 +24,7 @@ import { returnViewerFocus, takeViewerOrigin, useUi } from '../store'
 import { useZoom } from './useZoom'
 import { go } from '../route'
 import { usePreference } from '../routeHooks'
+import { needsCheck } from '../secondOpinion'
 
 export function MediaViewer(props: { mediaId: number; preferVideoFaces?: boolean }) {
   const closeViewer = useUi((s) => s.closeViewer)
@@ -531,7 +532,7 @@ export function MediaViewer(props: { mediaId: number; preferVideoFaces?: boolean
                     onPointerEnter={() => setHot(face.id)}
                     onPointerLeave={() => setHot(null)}
                     className={`face-box taggable${asking?.id === face.id ? ' tagging' : ''}${hot === face.id ? ' hot' : ''}${face.bbox.y < 0.05 ? ' low' : ''}${
-                      face.personId == null ? ' unnamed' : ''
+                      face.personId == null ? ' unnamed' : needsCheck(face) ? ' check' : ''
                     }`}
                     style={{
                       left: `${face.bbox.x * 100}%`,
@@ -539,7 +540,7 @@ export function MediaViewer(props: { mediaId: number; preferVideoFaces?: boolean
                       width: `${face.bbox.w * 100}%`,
                       height: `${face.bbox.h * 100}%`,
                     }}
-                    title={personName(face.personId) ? 'Click to change who this is' : 'Click to name this person'}
+                    title={needsCheck(face) ? 'The second opinion doubts this name. Click to change who this is' : personName(face.personId) ? 'Click to change who this is' : 'Click to name this person'}
                     onClick={(e) => {
                       e.stopPropagation()
                       setDrawingFace(false)
@@ -548,7 +549,7 @@ export function MediaViewer(props: { mediaId: number; preferVideoFaces?: boolean
                     }}
                   >
                     <span>
-                      {personName(face.personId) ?? (asking?.id === face.id ? 'Who is this?' : '+ Name')}
+                      {personName(face.personId) ?? (asking?.id === face.id ? 'Who is this?' : '+ Name')}{needsCheck(face) && ' · check'}
                     </span>
                   </div>
                 ))}
@@ -610,7 +611,7 @@ export function MediaViewer(props: { mediaId: number; preferVideoFaces?: boolean
                     onPointerEnter={() => setHot(face.id)}
                     onPointerLeave={() => setHot(null)}
                     className={`face-box taggable${asking?.id === face.id ? ' tagging' : ''}${hot === face.id ? ' hot' : ''}${face.bbox.y < 0.05 ? ' low' : ''}${
-                      face.personId == null ? ' unnamed' : ''
+                      face.personId == null ? ' unnamed' : needsCheck(face) ? ' check' : ''
                     }`}
                     style={{
                       left: `${face.bbox.x * 100}%`,
@@ -618,7 +619,7 @@ export function MediaViewer(props: { mediaId: number; preferVideoFaces?: boolean
                       width: `${face.bbox.w * 100}%`,
                       height: `${face.bbox.h * 100}%`,
                     }}
-                    title={personName(face.personId) ? 'Click to change who this is' : 'Click to name this person'}
+                    title={needsCheck(face) ? 'The second opinion doubts this name. Click to change who this is' : personName(face.personId) ? 'Click to change who this is' : 'Click to name this person'}
                     onClick={(event) => {
                       event.stopPropagation()
                       setDrawingFace(false)
@@ -627,7 +628,7 @@ export function MediaViewer(props: { mediaId: number; preferVideoFaces?: boolean
                     }}
                   >
                     <span>
-                      {personName(face.personId) ?? (asking?.id === face.id ? 'Who is this?' : '+ Name')}
+                      {personName(face.personId) ?? (asking?.id === face.id ? 'Who is this?' : '+ Name')}{needsCheck(face) && ' · check'}
                     </span>
                   </div>
                 ))}

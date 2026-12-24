@@ -26,6 +26,7 @@ const STEPS: Record<string, { label: string; doing: string }> = {
   analysePhoto: { label: 'Photo analysis', doing: 'Detecting faces and embedding them' },
   analyseVideo: { label: 'Video analysis', doing: 'Sampling frames and detecting faces' },
   recognise: { label: 'Recognise players', doing: 'Matching faces against the player library' },
+  secondOpinion: { label: 'Second opinion', doing: 'Asking Jev about each suggested name' },
   cluster: { label: 'Group unknown faces', doing: 'Clustering whatever was not recognised' },
   albums: { label: 'Build albums', doing: 'Rebuilding player, team and group-size albums' },
 }
@@ -38,6 +39,7 @@ const STAGE_COLOURS: Record<string, string> = {
   analysePhoto: 'var(--chart-5)',
   analyseVideo: 'var(--chart-4)',
   recognise: 'var(--ok)',
+  secondOpinion: 'var(--ink-2)',
   cluster: 'var(--ink-3)',
   albums: 'var(--chart-3)',
 }

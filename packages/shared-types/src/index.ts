@@ -372,6 +372,9 @@ export interface Face {
   frameTime: number | null
   cropPath: string | null
   createdAt: string
+  /** A second model's chance, 0 to 1, that this face and the player now suggested for it are one
+   *  person. Null when nobody has asked; older servers do not send it. */
+  secondOpinion?: number | null
 }
 
 /** A face joined with what the review screen needs to draw it. */

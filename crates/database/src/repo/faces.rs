@@ -7,7 +7,15 @@ use crate::models::{BoundingBox, Face, FaceAssignment, FaceQuery, FaceWithContex
 use crate::{blob_to_vec, now, params, vec_to_blob, Result};
 
 fn map(row: &Row) -> Result<Face> {
+    // An answer about some other player says nothing about this suggestion.
+    let person_id: Option<i64> = get(row, "person_id")?;
+    let asked_about: Option<i64> = get(row, "opinion_person_id")?;
+    let second_opinion = match asked_about {
+        Some(asked) if person_id == Some(asked) => get(row, "opinion_same")?,
+        _ => None,
+    };
     Ok(Face {
+        second_opinion,
         id: get(row, "id")?,
         media_id: get(row, "media_id")?,
         shoot_id: get(row, "shoot_id")?,
@@ -207,6 +215,50 @@ pub fn set_suggestion(conn: &mut dyn Db, face_id: i64, person_id: i64, confidenc
         "UPDATE faces SET person_id = $2, recognition_confidence = $3, assignment = 'suggested'
           WHERE id = $1 AND assignment IN ('unassigned', 'suggested')",
         params![face_id, person_id, confidence],
+    )?;
+    Ok(())
+}
+
+/// The shoot's suggestions nobody has given a second opinion on: new ones, and
+/// ones that now point at a different player than the one that was asked about.
+pub fn suggestions_without_opinion(conn: &mut dyn Db, shoot_id: i64) -> Result<Vec<Face>> {
+    conn.rows(
+        "SELECT * FROM faces
+          WHERE shoot_id = $1 AND assignment = 'suggested' AND person_id IS NOT NULL
+            AND opinion_person_id IS DISTINCT FROM person_id
+          ORDER BY id",
+        params![shoot_id],
+    )?
+    .iter()
+    .map(map)
+    .collect()
+}
+
+/// The clearest faces a person has confirmed for this player, to hold a
+/// suggestion up against. As with `library_vectors`, a named cluster vouches
+/// only for its cover: the rest of it was never looked at one by one.
+pub fn reference_faces(conn: &mut dyn Db, person_id: i64, limit: i64) -> Result<Vec<Face>> {
+    conn.rows(
+        "SELECT * FROM faces
+          WHERE person_id = $1 AND assignment = 'confirmed'
+            AND (cluster_id IS NULL OR id = (
+                SELECT c.cover_face_id FROM clusters c WHERE c.id = faces.cluster_id
+            ))
+          ORDER BY bbox_w * bbox_h * COALESCE(quality, 0.5) DESC, id
+          LIMIT $2",
+        params![person_id, limit],
+    )?
+    .iter()
+    .map(map)
+    .collect()
+}
+
+/// Records the second opinion on one face against one player. It never touches
+/// who the face is, or what a person decided about it.
+pub fn set_opinion(conn: &mut dyn Db, face_id: i64, person_id: i64, same: f64) -> Result<()> {
+    conn.exec(
+        "UPDATE faces SET opinion_person_id = $2, opinion_same = $3 WHERE id = $1",
+        params![face_id, person_id, same],
     )?;
     Ok(())
 }

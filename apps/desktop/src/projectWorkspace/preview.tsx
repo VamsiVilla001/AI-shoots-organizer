@@ -78,6 +78,8 @@ const richFaces = flags.has('rich') ? [...Array.from({ length: MEDIA_COUNT }, (_
   bbox: { x: face.x, y: face.y, w: face.w, h: face.h }, frameTime: null, assignment: face.person.name ? 'confirmed' : 'unknown', recognitionConfidence: face.person.name ? 0.72 + (mediaId % 20) / 100 : null,
   detectionConfidence: 0.95, embeddingDim: 512, quality: 0.8, cropPath: null, createdAt: stamp, mediaPath: `C:/Sample/IMG_${mediaId}.jpg`, mediaFilename: `IMG_${mediaId}.jpg`, mediaType: 'photo', thumbnailPath: 'sample', clusterLabel: `Unknown Person ${face.person.id}`,
 }))) : []
+// ?rich&opinion: a few names in folder 2 are still suggestions, with what the second model made of them.
+if (flags.has('opinion')) [0.12, 0.86, null, 0.31].forEach((same, i) => { const face = richFaces.filter(f => f.shootId === 2 && f.personId !== null)[i * 3]; if (face) Object.assign(face, { assignment: 'suggested', secondOpinion: same }) })
 const distinct = (faces: typeof richFaces) => new Set(faces.map(face => face.mediaId)).size
 if (flags.has('rich')) {
   shoots.splice(0, shoots.length,
@@ -129,6 +131,7 @@ function richAnswer(command: string, a: Record<string, unknown>): unknown {
     case 'name_cluster': return settle(richFaces.filter(f => f.clusterId === a.clusterId), String(a.name))
     case 'name_face': { const face = richFaces.find(f => f.id === a.faceId)!; const person = settle(richFaces.filter(f => f.clusterId === face.clusterId), String(a.name)); return { person, filesAdded: 3, matchesFound: 0 } }
     case 'ignore_cluster': richFaces.filter(f => f.clusterId === a.clusterId).forEach(f => { f.assignment = 'ignored' }); return null
+    case 'confirm_faces': { const chosen = richFaces.filter(f => (a.faceIds as number[]).includes(f.id)); chosen.forEach(f => { f.assignment = 'confirmed' }); return chosen.length }
     case 'ignore_faces': richFaces.filter(f => (a.faceIds as number[]).includes(f.id)).forEach(f => { f.assignment = 'ignored' }); return (a.faceIds as number[]).length
     case 'merge_people': { const moved = richFaces.filter(f => f.personId === a.sourceId); moved.forEach(f => { f.personId = Number(a.targetId) }); const kept = people.find(p => p.id === a.targetId), gone = people.find(p => p.id === a.sourceId); if (kept && gone) { const differs = kept.team && gone.team && kept.team !== gone.team; kept.notes = [kept.notes, gone.notes, differs && `Other team: ${gone.team}`].filter(Boolean).join('\n') || null; kept.team ??= gone.team } people.splice(people.findIndex(p => p.id === a.sourceId), 1); return moved.length }
     case 'delete_person': people.splice(people.findIndex(p => p.id === a.personId), 1); richFaces.filter(f => f.personId === a.personId).forEach(f => { f.personId = null; f.assignment = 'unknown' }); return null

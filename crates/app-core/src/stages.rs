@@ -35,6 +35,7 @@ pub mod priority {
     pub const ANALYSE_PHOTO: i64 = 100;
     pub const ANALYSE_VIDEO: i64 = 120;
     pub const RECOGNISE: i64 = 300;
+    pub const SECOND_OPINION: i64 = 350;
     pub const CLUSTER: i64 = 400;
     pub const ALBUMS: i64 = 500;
 }
@@ -380,9 +381,16 @@ pub fn recognise_shoot(db: &Database, shoot_id: i64, settings: &AppSettings) -> 
                 AND media_id IN (SELECT id FROM media WHERE shoot_id = $1)",
             skwad_database::params![shoot_id],
         )?;
+        queue_second_opinion(&mut conn, shoot_id)?;
     }
 
     Ok(report)
+}
+
+/// Every suggested name is put to the second model; whatever makes suggestions queues it.
+pub fn queue_second_opinion(conn: &mut dyn skwad_database::Db, shoot_id: i64) -> skwad_database::Result<()> {
+    jobs::enqueue_unique(conn, shoot_id, JobKind::SecondOpinion, None, priority::SECOND_OPINION)?;
+    Ok(())
 }
 
 fn select_reference_vectors(
@@ -452,6 +460,9 @@ pub fn match_person_in_shoot(db: &Database, shoot_id: i64, person_id: i64, setti
         })?;
     }
 
+    if new_suggestions > 0 {
+        queue_second_opinion(&mut db.conn()?, shoot_id)?;
+    }
     Ok(new_suggestions)
 }
 

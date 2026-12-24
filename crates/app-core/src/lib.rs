@@ -34,6 +34,7 @@ pub mod pipeline;
 pub mod progress;
 pub mod remote;
 pub mod resource_monitor;
+pub mod second_opinion;
 pub mod settings;
 pub mod stages;
 pub mod state;

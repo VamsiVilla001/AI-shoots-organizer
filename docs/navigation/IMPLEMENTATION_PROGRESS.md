@@ -1,6 +1,10 @@
 # Navigation and UX work: progress
 
-Spec: `D:\Downloads_Chrome\UI_UX_and_Module_Routing_Claude_Handoff.md`. Worktree `office-release-ui`, all uncommitted, nothing pushed. Pilot app updated 23 Dec 2026 13:24, with the interactive pass, the arrow keys, the merge fix, people listed by folder and recognised people marked in videos; previous files in `D:\SKWAD Media Organiser - Claude files\backups\2026-12-23-before-video-names`.
+Spec: `D:\Downloads_Chrome\UI_UX_and_Module_Routing_Claude_Handoff.md`. Worktree `office-release-ui`, branch `V3`. Pilot app updated 24 Dec 2026 09:41 with the second opinion below (database version 10); previous files in `D:\SKWAD Media Organiser - Claude files\backups\2026-12-24-before-second-opinion`.
+
+## Second opinion on suggested names, 24 Dec 2026
+
+After recognition, each suggested name is put to Jev with the face and one confirmed face of that player (`crates/app-core/src/second_opinion.rs`, job `secondOpinion`, needs `JEV_KEY_FILE`; the pilot's `Start HTTPS server.ps1` sets it). Advice only: a doubted match reads "Check this one" and "Confirm All" leaves it out. Checks: 676 Rust tests (8 ignored), clippy, 41 end-to-end, 11 unit, type check, and one real request from the app code with a drawn face. Not yet seen: a real folder processed in the installed app. Jev was weak at telling different people apart in a small test, so compare its marks with what gets confirmed before giving it more say.
 
 ## Resume here
 

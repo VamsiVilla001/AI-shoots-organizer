@@ -104,6 +104,7 @@ string_enum!(JobKind {
     AnalysePhoto => "analysePhoto",
     AnalyseVideo => "analyseVideo",
     Recognise => "recognise",
+    SecondOpinion => "secondOpinion",
     Cluster => "cluster",
     Albums => "albums",
 });
@@ -307,6 +308,11 @@ pub struct Face {
     /// first. Older servers do not send it, hence the default.
     #[serde(default)]
     pub edit_revision: i64,
+    /// A second model's chance, 0 to 1, that this face and the player now
+    /// suggested for it are one person. `None` means nobody has asked about
+    /// this pairing. Advice only; older servers do not send it.
+    #[serde(default)]
+    pub second_opinion: Option<f64>,
 }
 
 /// Normalised against the full frame, so it survives thumbnail resizing.

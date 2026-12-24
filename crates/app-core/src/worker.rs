@@ -374,8 +374,12 @@ fn run_job(
 
         // The three shoot-wide stages must not start while per-file analysis is
         // still running, or they would work from a partial picture.
-        JobKind::Recognise | JobKind::Cluster | JobKind::Albums => {
+        JobKind::Recognise | JobKind::SecondOpinion | JobKind::Cluster | JobKind::Albums => {
             if analysis_outstanding(state, job.shoot_id) {
+                return JobOutcome::Deferred;
+            }
+            // There is nothing to give an opinion on until recognition has finished suggesting.
+            if kind == JobKind::SecondOpinion && recognition_outstanding(state, job.shoot_id) {
                 return JobOutcome::Deferred;
             }
 
@@ -386,6 +390,14 @@ fn run_job(
                         matched = r.faces_matched,
                         examined = r.faces_examined,
                         "recognition complete"
+                    );
+                }),
+                JobKind::SecondOpinion => crate::second_opinion::run(state, job.shoot_id).map(|r| {
+                    tracing::info!(
+                        shoot = job.shoot_id,
+                        suggestions = r.suggestions,
+                        checked = r.checked,
+                        "second opinion complete"
                     );
                 }),
                 JobKind::Cluster => stages::cluster_shoot(&state.db, job.shoot_id, &settings).map(|r| {
@@ -488,6 +500,20 @@ fn run_media_job(context: &WorkerContext, job: &Job, engine: &mut Option<Engine>
 
 fn indexing_incomplete(item: &skwad_database::models::Media) -> bool {
     item.processing_status == ProcessingStatus::Pending.as_str()
+}
+
+/// True while the shoot's recognition is still queued or running.
+fn recognition_outstanding(state: &Arc<AppState>, shoot_id: i64) -> bool {
+    let Ok(mut conn) = state.db.conn() else { return false };
+    let outstanding: i64 = conn
+        .row_one(
+            "SELECT COUNT(*) FROM jobs
+              WHERE shoot_id = $1 AND state IN ('queued','running') AND kind = 'recognise'",
+            skwad_database::params![shoot_id],
+        )
+        .map(|row| row.get(0))
+        .unwrap_or(0);
+    outstanding > 0
 }
 
 /// True while any per-file job for the shoot is still queued or running.

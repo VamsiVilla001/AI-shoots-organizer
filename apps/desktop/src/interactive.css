@@ -373,3 +373,11 @@ dialog[open]::backdrop { animation: appear var(--duration-base) var(--ease-out);
 .pw-main { scrollbar-gutter: stable; }
 .pw-media-filters > label:not(.pw-search):not(.tile-size) > select { width: 158px; }
 .pw-toolbar .pw-search + span { min-width: 84px; }
+
+/* A second model's doubt about a suggested name: a mark for a look, not a verdict. */
+.face-card .opinion { padding: 0 8px 6px; font-size: 11px; color: var(--muted-foreground); }
+.face-card .opinion.check { color: var(--warn); font-weight: 700; }
+.face-card.doubted { border-color: var(--warn); }
+.face-card.doubted.selected { border-color: var(--ember); }
+.face-box.check { border-color: var(--warn); border-style: dashed; }
+.face-box.check span { background: var(--warn); }

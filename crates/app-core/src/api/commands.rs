@@ -1772,6 +1772,7 @@ pub fn add_manual_face(
             let suggested_person = match matched {
                 Some(matched) => {
                     faces::set_suggestion(conn, face_id, matched.person_id, matched.similarity as f64)?;
+                    stages::queue_second_opinion(conn, media.shoot_id)?;
                     people::get_by_id(conn, matched.person_id)?
                 }
                 None => None,

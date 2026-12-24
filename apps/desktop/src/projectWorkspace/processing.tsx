@@ -1,6 +1,7 @@
 import { confirmAction } from '../components/ConfirmHost'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { needsCheck } from '../secondOpinion'
 import { pickFolder } from '../pickers'
 import { isTauri } from '../transport'
 import { CardImport } from './cardImport'
@@ -166,6 +167,9 @@ export function Processing({ active, view, query, projects, save, onPublished }:
   const tagging = view.name === 'tag' && !gone ? view : null
   const step = tagging && (tagging.step === 'faces' || tagging.step === 'review') ? 'faces' : 'groups'
   const goStep = (next: 'faces' | 'review' | 'groups' | 'grouping' | 'people' | 'export') => { if (tagging) go({ name: 'tag', shootId: tagging.shootId, step: next }) }
+  // Matches the second opinion doubts are counted on the way to them: nothing else in the steps shows them.
+  const suggested = useQuery({ queryKey: ['faces', tagging?.shootId, 'to-check'], queryFn: () => api.listFaces({ shootId: tagging!.shootId, assignment: 'suggested', limit: 5000 }), enabled: tagging !== null })
+  const toCheck = (suggested.data ?? []).filter(needsCheck).length
   // The sorting screens read the folder from the store, so it follows the address before they draw.
   const people = query.get('people') ?? ''
   const [storeReady, setStoreReady] = useState<string | null>(null)
@@ -231,7 +235,7 @@ export function Processing({ active, view, query, projects, save, onPublished }:
     </>}
     {tagging && <>
       <nav className="pw-breadcrumb" aria-label="Breadcrumb"><button onClick={() => goStage('processed')}>Processed</button><span>/</span><span aria-current="page">{viewShoot?.name ?? 'Folder'}</span></nav>
-      <div className="pw-toolbar pw-page-head"><h1 className="pw-page-title">{viewShoot?.name ?? 'Folder'}</h1>{step === 'faces' && <button onClick={() => goStep(tagging.step === 'review' ? 'faces' : 'review')}>{tagging.step === 'review' ? 'Back to naming faces' : 'Review automatic matches'}</button>}<button onClick={() => go({ name: 'folder', shootId: tagging.shootId })}>See all files</button></div>
+      <div className="pw-toolbar pw-page-head"><h1 className="pw-page-title">{viewShoot?.name ?? 'Folder'}</h1>{step === 'faces' && <button onClick={() => goStep(tagging.step === 'review' ? 'faces' : 'review')}>{tagging.step === 'review' ? 'Back to naming faces' : `Review automatic matches${toCheck > 0 ? ` · ${toCheck} to check` : ''}`}</button>}<button onClick={() => go({ name: 'folder', shootId: tagging.shootId })}>See all files</button></div>
       <nav className="pw-tabs pw-steps" aria-label="Tagging steps"><button aria-pressed={step === 'faces'} onClick={() => goStep('faces')}>1. Name faces</button><button aria-pressed={step === 'groups'} onClick={() => goStep('groups')}>2. Groups</button></nav>
       {!ready ? loading : <PageBoundary key={tagging.step} onLeave={() => goStage('processed')}><Suspense fallback={loading}>{
         tagging.step === 'faces' || tagging.step === 'review' ? <>

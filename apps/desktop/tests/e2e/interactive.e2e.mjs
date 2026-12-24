@@ -244,3 +244,18 @@ test('a screen full of faces that are already loaded draws every time', async ()
     await page.eval(() => localStorage.removeItem('skwad.naming'))
   }
 })
+
+test('a match the second opinion doubts is marked, counted and left out of Confirm All', async () => {
+  const cards = () => page.eval(() => [...document.querySelectorAll('.face-card')].map((card) => card.querySelector('.opinion')?.textContent ?? ''))
+  await page.open('#/processed/2', 'images&rich&opinion')
+  await page.press('Review automatic matches · 2 to check')
+  await page.until(() => document.querySelectorAll('.face-card').length === 4)
+  // Doubted ones first; the one the model agreed with carries no mark.
+  assert.deepEqual((await cards()).slice(0, 2), ['Check this one', 'Check this one'])
+  assert.deepEqual((await cards()).slice(2).sort(), ['', 'Not checked'])
+  await page.text('Second opinion: 2 to check, 1 not checked. Confirm All leaves those for you.')
+  await page.press('Confirm All (2)')
+  await page.until(() => document.querySelectorAll('.face-card').length === 2)
+  assert.deepEqual(await cards(), ['Check this one', 'Check this one'])
+  assert.equal(await page.eval(() => [...document.querySelectorAll('button')].some((b) => b.textContent.startsWith('Confirm All'))), false)
+})

@@ -13,6 +13,7 @@ import { Modal } from '../components/Modal'
 import { PlayerNameField } from '../components/PlayerNameField'
 import { Icon } from '../components/Icon'
 import { useUi } from '../store'
+import { needsCheck, opinionSummary, secondOpinion } from '../secondOpinion'
 
 type Filter = 'suggested' | 'unassigned' | 'confirmed' | 'all'
 
@@ -64,11 +65,15 @@ function ReviewBody({ shootId }: { shootId: number }) {
       .catch((e) => pushNotice({ level: 'error', message: String(e) }))
   }
 
+  // Matches the second opinion doubts come first; otherwise the server's order stands.
+  const visible = useMemo(() => [...(faces.data ?? [])].sort((a, b) => Number(needsCheck(b)) - Number(needsCheck(a))), [faces.data])
+  // "Confirm All" applies to what is visible, not the selection, and a doubted match wants a look of its own.
+  const sure = visible.filter((f) => f.assignment === 'suggested' && !needsCheck(f))
+  const doubted = visible.filter(needsCheck).length
+  const opinion = opinionSummary(visible)
+
   const confirmAll = useMutation({
-    mutationFn: () => {
-      // "Confirm All" applies to what is currently visible, not the selection.
-      return api.confirmFaces((faces.data ?? []).filter((f) => f.assignment === 'suggested'))
-    },
+    mutationFn: () => api.confirmFaces(sure),
     onError: (e) => pushNotice({ level: 'error', message: String(e) }),
     onSuccess: (n) => {
       pushNotice({ level: 'success', message: `${n} suggestion(s) confirmed.` })
@@ -87,7 +92,6 @@ function ReviewBody({ shootId }: { shootId: number }) {
     })
   }
 
-  const visible = faces.data ?? []
   const confidenceRange = useMemo(() => {
     const values = visible
       .map((f) => f.recognitionConfidence)
@@ -101,9 +105,9 @@ function ReviewBody({ shootId }: { shootId: number }) {
       <div className="workspace-header">
         <h1>Review</h1>
         <div className="actions">
-          {filter === 'suggested' && visible.length > 0 && (
+          {filter === 'suggested' && sure.length > 0 && (
             <button className="primary" onClick={() => confirmAll.mutate()}>
-              Confirm All ({visible.filter((f) => f.assignment === 'suggested').length})
+              Confirm All ({sure.length})
             </button>
           )}
         </div>
@@ -135,6 +139,7 @@ function ReviewBody({ shootId }: { shootId: number }) {
             {formatConfidence(confidenceRange[1])} · lowest first
           </span>
         )}
+        {opinion && <span className="hint">{opinion}{filter === 'suggested' && doubted > 0 ? '. Confirm All leaves those for you.' : ''}</span>}
       </div>
 
       {visible.length === 0 && (
@@ -198,9 +203,10 @@ function FaceCard(props: {
   onOpen: () => void
 }) {
   const { face } = props
+  const opinion = secondOpinion(face)
   return (
     <div
-      className={`face-card${props.selected ? ' selected' : ''}`}
+      className={`face-card${props.selected ? ' selected' : ''}${opinion === 'check' ? ' doubted' : ''}`}
       role="button"
       tabIndex={0}
       aria-pressed={props.selected}
@@ -211,7 +217,7 @@ function FaceCard(props: {
         if (e.key === ' ') { e.preventDefault(); props.onToggle() }
         if (e.key === 'Enter') { e.preventDefault(); props.onOpen() }
       }}
-      title={`${face.mediaFilename}\nClick to select`}
+      title={`${face.mediaFilename}\nClick to select${opinion === 'check' ? `\nSecond opinion: ${Math.round((face.secondOpinion ?? 0) * 100)}% likely the same person` : ''}`}
     >
       <button type="button" className="face-card-preview" aria-label={`Preview ${face.mediaFilename}`} onClick={(e) => { e.stopPropagation(); props.onOpen() }}>View</button>
       <FaceCrop mediaId={face.mediaId} bbox={face.bbox} frameTime={face.frameTime} />
@@ -221,6 +227,7 @@ function FaceCard(props: {
         </span>
         <span>{formatConfidence(face.recognitionConfidence)}</span>
       </div>
+      {opinion && <div className={`opinion ${opinion}`}>{opinion === 'check' ? 'Check this one' : 'Not checked'}</div>}
     </div>
   )
 }

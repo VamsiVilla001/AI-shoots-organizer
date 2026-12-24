@@ -241,7 +241,7 @@ pub fn claim_next_parallel(
         WorkerLane::Io => "kind IN ('scan', 'thumbnail', 'proxy')",
         WorkerLane::Compute => "kind NOT IN ('scan', 'thumbnail', 'proxy')",
         WorkerLane::Remote => "kind IN ('analysePhoto', 'analyseVideo')",
-        WorkerLane::Finishing => "kind IN ('recognise', 'cluster', 'albums')",
+        WorkerLane::Finishing => "kind IN ('recognise', 'secondOpinion', 'cluster', 'albums')",
     };
     // Both interpolations are application constants, never user-supplied SQL.
     //
@@ -560,12 +560,13 @@ const ACTIVE_JOB_LIMIT: i64 = 8;
 /// Pipeline order for the per-stage breakdown — the same order the queue works
 /// through, so the panel reads top to bottom as the work actually happens.
 /// Proxies come last because they are deliberately the lowest priority.
-const STAGE_ORDER: [JobKind; 8] = [
+const STAGE_ORDER: [JobKind; 9] = [
     JobKind::Scan,
     JobKind::Thumbnail,
     JobKind::AnalysePhoto,
     JobKind::AnalyseVideo,
     JobKind::Recognise,
+    JobKind::SecondOpinion,
     JobKind::Cluster,
     JobKind::Albums,
     JobKind::Proxy,

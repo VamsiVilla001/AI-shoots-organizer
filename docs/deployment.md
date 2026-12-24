@@ -444,6 +444,18 @@ the operator's view.
    | `SKWAD_SERVER_OUTPUT_ROOTS` | separate folders for exports and client-selected catalogue destinations. The server refuses those writes when this setting is empty or an output root overlaps a media root. New destinations may be created inside an existing output root |
    | `SKWAD_SERVER_TLS_CERT` / `_KEY` | PEM pair; use TLS beyond a trusted LAN. `skwad-server tls create` makes one (see below) |
    | `SKWAD_SERVER_LOCAL_ANALYSIS` | `false` on a server with no GPU: it scans, indexes and finishes, and leaves every analysis to enrolled workers |
+   | `JEV_KEY_FILE` | a file holding a TypeSafe Jev key, for the second opinion on suggested names (below). Without it nothing is sent anywhere and suggestions read "Not checked" |
+
+#### Second opinion on suggested names
+
+After recognition, each suggested name is put to Jev, TypeSafe's hosted model:
+**the suggested face and one confirmed face of that player are sent, as one
+picture, to `api.typesafe.ai`**. No names or file names go with it. A match Jev
+doubts is marked "Check this one" and "Confirm All" leaves it out; Jev never
+names, confirms or removes anything. If it cannot be reached, processing
+finishes as usual. Treat the mark as a prompt to look, not a verdict: in a small
+first test it was wrong about half the time on pairs of different people. Each
+question is about 1,300 input tokens.
 
 3. `skwad-server create-user --email … --admin` for the first administrator,
    `skwad-server doctor` to check the box, `skwad-server install` to register the
